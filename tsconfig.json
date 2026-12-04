@@ -1,28 +1,15 @@
 {
+  "extends": "@tsconfig/node24/tsconfig.json",
   "compilerOptions": {
-    "module": "CommonJS",
-    "target": "ES2022",
-    "moduleResolution": "Node",
-    "outDir": "lib",
-    "declaration": true,
-    // "esModuleInterop": true,
     "experimentalDecorators": true,
+    "declaration": true,
+    "declarationDir": "./lib",
+    "outDir": "lib",
+    "resolveJsonModule": true,
     "forceConsistentCasingInFileNames": true,
-    // "isolatedModules": false,
-    // "strict": true,
-    // "noImplicitAny": true,
-    // "useUnknownInCatchVariables": false,
-    // "inlineSourceMap": true
-
-    "baseUrl": "src",
-    "paths": {
-      "@": [ "./" ],
-    }
+    "preserveConstEnums": true,
+    "removeComments": true
   },
-  "ts-node": {
-      "esm": true
-  },
-  // "lib": ["esnext"],
-  "exclude": ["node_modules", "*.spec/**/*.spec.ts"],
-  "include": ["src/**/*"]
+  "include": ["./src/**/*.ts", "vitest.config.mts"],
+  "exclude": ["./spec/**/*", "./node_modules/**/*"]
 }

@@ -7,12 +7,12 @@ export interface RequestContext {
   // This lets us allow parameterizing the authorizer for proxy events that know what authorizer
   // context values they have.
   authorizer: { [key: string]: string };
-  connectedAt?: number | undefined;
-  connectionId?: string | undefined;
-  domainName?: string | undefined;
-  domainPrefix?: string | undefined;
-  eventType?: string | undefined;
-  extendedRequestId?: string | undefined;
+  connectedAt?: number;
+  connectionId?: string;
+  domainName?: string;
+  domainPrefix?: string;
+  eventType?: string;
+  extendedRequestId?: string;
   protocol: string;
   httpMethod: string;
   identity: {
@@ -31,14 +31,14 @@ export interface RequestContext {
     userAgent: string | null;
     userArn: string | null;
   };
-  messageDirection?: string | undefined;
-  messageId?: string | null | undefined;
+  messageDirection?: string;
+  messageId?: string | null;
   path: string;
   stage: string;
   requestId: string;
-  requestTime?: string | undefined;
+  requestTime?: string;
   requestTimeEpoch: number;
   resourceId: string;
   resourcePath: string;
-  routeKey?: string | undefined;
+  routeKey?: string;
 }

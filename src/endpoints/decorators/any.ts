@@ -1,5 +1,7 @@
-import { Router } from '../services/Router';
+import { Constructable } from '../../objects/model/Constructable';
 import { HttpAction } from '../model/HttpAction';
+import { HttpEndpointFunction } from '../model/HttpEndpointFunction';
+import { Router } from '../services/Router';
 
 /**
  *
@@ -11,19 +13,19 @@ import { HttpAction } from '../model/HttpAction';
  * @returns
  */
 export function any(path: string, validation?: object, deserialize?: object, serialize?: object) {
-  return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
+  return function (target: object, propertyKey: string, descriptor: PropertyDescriptor) {
     /**
      * De-serialize the request body into an object for the validators to use.
      */
     Router.register({
       path,
-      clazz: target.constructor,
+      clazz: target.constructor as Constructable<unknown>,
       action: HttpAction.ANY,
       functionName: propertyKey,
-      function: descriptor.value,
+      function: descriptor.value as HttpEndpointFunction,
       validation,
       deserialize,
-      serialize
+      serialize,
     });
 
     return descriptor;

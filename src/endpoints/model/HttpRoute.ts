@@ -1,4 +1,4 @@
-import { Constructable } from 'objects/model/Constructable';
+import { Constructable } from '../../objects/model/Constructable';
 import { HttpAction } from './HttpAction';
 import { HttpEndpointFunction } from './HttpEndpointFunction';
 
@@ -7,12 +7,12 @@ import { HttpEndpointFunction } from './HttpEndpointFunction';
  * mapped functions.
  */
 export interface HttpRoute {
-    action: HttpAction;
-    path: string;
-    functionName: string;
-    function: HttpEndpointFunction;
-    clazz: Constructable<unknown>;
-    serialize?: object;
-    deserialize?: object;
-    validation?: object;
+  action: HttpAction;
+  path: string;
+  functionName: string;
+  function: HttpEndpointFunction;
+  clazz: Constructable<unknown>;
+  serialize?: object;
+  deserialize?: object;
+  validation?: object;
 }
