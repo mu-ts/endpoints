@@ -1,189 +1,131 @@
+import { type Logger, MUTS } from '@mu-ts/logger';
+
+import { ObjectFactory } from '../../objects/model/ObjectFactory';
+import { HttpSerializer } from '../../serializers/model/HttpSerializer';
+import { SerializerService } from '../../serializers/service/SerializerService';
+import { ValidationService } from '../../validation/service/ValidationService';
+import { HttpEndpointFunction } from '../model/HttpEndpointFunction';
 import { HttpRequest } from '../model/HttpRequest';
 import { HttpResponse } from '../model/HttpResponse';
 import { HttpRoute } from '../model/HttpRoute';
 import { LambdaContext } from '../model/LambdaContext';
-import { EventNormalizer } from './EventNormalizer';
-import { Logger } from '../../utils/Logger';
+import { EventNormalizeError, EventNormalizer } from './EventNormalizer';
 import { Headers } from './Headers';
-import { SerializerService } from '../../serializers/service/SerializerService';
-import { HttpSerializer } from '../../serializers/model/HttpSerializer';
-import { ValidationService } from '../../validation/service/ValidationService';
-import { ObjectFactory } from '../../objects/model/ObjectFactory';
+
+const logger: Logger = MUTS.logger('mu-ts.endpoints.Router');
 
 export class Router {
+  private static _routes: Record<string, HttpRoute> = {};
 
-  private static readonly _routes: { [key: string]: HttpRoute } = {};
-
-  /**
-   *
-   * @param normalizer used to format the event received by the lambda function.
-   */
   constructor(
     private readonly serializerService: SerializerService,
     private readonly objectFactory: ObjectFactory,
     private readonly validationService?: ValidationService,
-  ) {
-    Logger.trace('Router() constructed.');
+  ) {}
+
+  public static routes(): Record<string, HttpRoute> {
+    return Router._routes;
   }
 
-  public static routes(): { [key: string]: HttpRoute } {
-    return this._routes;
-  }
-
-
-  /**
-   *
-   * @param route to register with this router.
-   * @returns
-   */
   public static register(route: HttpRoute): void {
-    Logger.trace('Router.register() register route', { route });
-    const path: string = `${route.path}:${route.action}`;
-    Router.routes[path] = route;
-    Logger.trace('Router.register() total routes', Object.keys(Router.routes));
+    Router._routes[`${route.path}:${route.action}`] = route;
+  }
+
+  public static resetForTests(): void {
+    Router._routes = {};
   }
 
   /**
+   * Every exit path, including a malformed event, returns an HttpResponse with Headers.get() defaults
+   * merged under the response headers. Nothing here throws back to Lambda.
    *
-   * @param event
+   * @param event from API Gateway (REST v1 or HTTP API v2 payload).
    * @param context see https://docs.aws.amazon.com/lambda/latest/dg/nodejs-context.html
-   * @returns
    */
-  public async handle(event: any, context: LambdaContext): Promise<HttpResponse> {
-    const loggingTrackerId: string = `${event.path || event.rawPath}-handle()-${context.awsRequestId}`;
-    Logger.timeStart(loggingTrackerId);
-    Logger.trace('Router.handler() available events.', Object.keys(Router.routes));
-    Logger.trace('Router.handler() event received.', { event: JSON.stringify(event, undefined, 2) });
+  public async handle(event: unknown, context: LambdaContext): Promise<HttpResponse> {
+    let request: HttpRequest<string | object> | undefined;
+    let route: HttpRoute | undefined;
+    let response: HttpResponse;
+    try {
+      request = EventNormalizer.normalize(event);
+      route = Router.routes()[`${request.resource}:${request.action}`] ?? Router.routes()[`${request.resource}:ANY`];
+      response = route ? await this.invoke(route, request, context) : Router.notImplemented(request, context);
+    } catch (error) {
+      response = Router.failure(error, request !== undefined);
+    }
+    return this.finalize(response, request, route);
+  }
 
-    const request: HttpRequest<string | object> = EventNormalizer.normalize(event);
+  private async invoke(route: HttpRoute, request: HttpRequest<string | object>, context: LambdaContext): Promise<HttpResponse> {
+    if (typeof request.body === 'string') {
+      const requestSerializer: HttpSerializer | undefined = this.serializerService.forRequest(request as HttpRequest<string>);
+      if (requestSerializer?.request) request.body = requestSerializer.request(request.body, route.deserialize);
+    }
 
-    Logger.trace('Router.handler() normalized request.', { request: JSON.stringify(request, undefined, 2) });
-
-    const { resource, action } = request;
-
-    let route: HttpRoute | undefined = Router.routes?.[`${resource}:${action}`];
-
-    Logger.trace('Router.handler() Direct check for route found a result?', route !== undefined);
-
-    /**
-     * If no route was found for the specific action, look under 'ANY' for the
-     * same path.
-     */
-    if (!route) route = Router.routes?.[`${resource}:ANY`];
-
-    /**
-     * If no route is found, then return a 501.
-     */
-
-    let response: HttpResponse | undefined;
-
-    if (!route) {
-      Logger.warn('Router.handler() No route was found.');
-      response = {
-        body: { message: `The path or action is not implemented "${resource}:${action}".`, awsRequestId: context.awsRequestId },
-        statusCode: 501,
-        statusDescription: `The path or action is not implemented "${resource}:${action}".`,
-        headers: Headers.get(),
-      };
-    } else {
-      /**
-       * Handler should actively do less, and allow decorators to do their
-       * jobs in isolation. Serialization will happen at the macro level to
-       * attempt to provide a more consistent implementation for Lambda code.
-       */
-      try {
-        if (request.body) {
-          const requestSerializer: HttpSerializer | undefined = this.serializerService.forRequest(request as HttpRequest<string>);
-          Logger.trace('Router.handler() Serializer for request.', { requestSerializer });
-          /**
-           * This is the point where the body converts from a string to
-           * an object, if a serializer decides for it to be the case.
-           */
-          if (requestSerializer?.request) {
-            request.body = requestSerializer.request(request.body as string, route.deserialize);
-            Logger.trace('Router.handler() Request body deserialized.', request.body);
-          } else Logger.warn('Router.handler() No request serializer found.');
-        }
-
-        if (route.validation && this.validationService) {
-          response = this.validationService.validate(request as HttpRequest<object>, route.validation);
-          Logger.trace('Router.handler() Request after validation.', { response });
-        }
-
-        if (!response) {
-          Logger.trace('Router.handler() Executing function.', { request: JSON.stringify(request), function: JSON.stringify(route.function) });
-          Logger.timeStamp(loggingTrackerId);
-          /**
-           * Resolving the instance on each invocation means that instances can be
-           * created on each invocation if necessary.
-           *
-           * Invoking the function directly on the instance also means that maintaining
-           * `this` should be easier for invocation.
-           */
-          const instance: unknown = this.objectFactory.resolve(route.clazz);
-          response = await instance[route.functionName](request, context);
-          // response = await route.function.apply(route.instance, [request, context]);
-          Logger.timeStamp(loggingTrackerId);
-
-          /**
-           * marker to indicate that we can use the function 'serializer' down below
-           */
-          response._valid = true;
-          response.headers = { ...response.headers, ...{ 'Content-Type': request.headers?.['Content-Type'] || 'application/json' } };
-
-          Logger.trace('Router.handler() Response after execution.', { response: JSON.stringify(response, undefined, 3) });
-        }
-
-      } catch (error) {
-        Logger.error('Router.handler() HttpEndpointFunction implementation threw an exception.', error);
-        if (error.message.includes('schema is invalid')) {
-          response = {
-            body: { message: 'Validation schema for this route is invalid. Check your schema using a JSON schema validator.' },
-            statusCode: 500,
-          };
-        } else {
-          response = {
-            body: { message: 'Unhandled error encountered.' },
-            statusCode: 500,
-          };
-        }
-      }
+    if (route.validation && this.validationService) {
+      const invalid: HttpResponse | undefined = this.validationService.validate(request as HttpRequest<object>, route.validation);
+      if (invalid) return invalid;
     }
 
     /**
-     * If there is a response.body then look to serialize it appropriately.
+     * Resolving the instance on each invocation lets an ObjectFactory decide instance lifetime,
+     * and invoking through the instance keeps `this` bound for the endpoint.
      */
+    const instance = this.objectFactory.resolve(route.clazz) as Record<string, HttpEndpointFunction>;
+    const response: HttpResponse = await instance[route.functionName](request, context);
+    response._valid = true;
+    response.headers = { ...response.headers, 'Content-Type': Headers.find(request.headers, 'content-type') ?? 'application/json' };
+    return response;
+  }
+
+  private finalize(response: HttpResponse, request: HttpRequest<unknown> | undefined, route: HttpRoute | undefined): HttpResponse {
+    const schema: object | undefined = response._valid ? route?.serialize : undefined;
+    delete response._valid;
+
     if (response.body) {
-      Logger.trace('Router.handler() Serializing body', { type: typeof response.body, body: response.body });
-      const responseSerializer: HttpSerializer | undefined = this.serializerService.forResponse(request as any as HttpRequest<object>, response);
+      const responseSerializer: HttpSerializer | undefined = this.serializerService.forResponse(response, request);
       /**
        * @see https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-payload-encodings-workflow.html
        */
       if (responseSerializer?.response) {
-        response.body = responseSerializer.response(response.body, (response._valid) ? route?.serialize : undefined);
-
-        // remove after check above
-        delete response._valid;
-
-        response.headers = { ...response.headers, ...{ 'Content-Type': responseSerializer.contentType() || 'application/json' } };
-
-        if (responseSerializer.isBase64 && responseSerializer.isBase64()) {
-          response.body = (response.body as Buffer).toString('base64');
-          response.isBase64Encoded = true;
-        } else {
-          response.body = (response.body as Buffer).toString('utf-8');
-          response.isBase64Encoded = false;
-        }
-        Logger.trace('Router.handler() Response body serialized.', response.body);
+        const serialized: Buffer = responseSerializer.response(response.body, schema);
+        const isBase64: boolean = responseSerializer.isBase64?.() ?? false;
+        response.headers = { ...response.headers, 'Content-Type': responseSerializer.contentType() || 'application/json' };
+        response.body = serialized.toString(isBase64 ? 'base64' : 'utf-8');
+        response.isBase64Encoded = isBase64;
       }
-      else Logger.warn('Router.handler() No response serializer found.');
     }
 
-    response.headers = { ...Headers.get(), ...response.headers };
-
-    Logger.trace('Router.handler() Response being returned.', response);
-    Logger.timeEnd(loggingTrackerId);
-
+    response.headers = Headers.get(response.headers);
     return response;
+  }
+
+  private static notImplemented(request: HttpRequest<unknown>, context: LambdaContext): HttpResponse {
+    const message: string = `The path or action is not implemented "${request.resource}:${request.action}".`;
+    logger.debug('No route matched.', { resource: request.resource, action: request.action });
+    return {
+      body: { message, awsRequestId: context?.awsRequestId },
+      statusCode: 501,
+      statusDescription: message,
+    };
+  }
+
+  private static failure(error: unknown, normalized: boolean): HttpResponse {
+    if (!normalized) {
+      const malformed: boolean = error instanceof EventNormalizeError;
+      logger.warn('Unable to normalize event.', error);
+      return {
+        body: { message: malformed ? 'Malformed request event.' : 'Unable to read request event.' },
+        statusCode: malformed ? 400 : 502,
+      };
+    }
+    logger.error('HttpEndpointFunction implementation threw an exception.', error);
+    if (error instanceof Error && error.message.includes('schema is invalid')) {
+      return {
+        body: { message: 'Validation schema for this route is invalid. Check your schema using a JSON schema validator.' },
+        statusCode: 500,
+      };
+    }
+    return { body: { message: 'Unhandled error encountered.' }, statusCode: 500 };
   }
 }

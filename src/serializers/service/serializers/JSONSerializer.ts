@@ -1,5 +1,5 @@
 import Ajv, { JTDParser, SchemaObject } from 'ajv/dist/jtd';
-import { Logger } from '../../../utils/Logger';
+
 import { HttpSerializer } from '../../model/HttpSerializer';
 
 export class JSONSerializer implements HttpSerializer {
@@ -14,7 +14,7 @@ export class JSONSerializer implements HttpSerializer {
   }
 
   request?(body: string, schema?: object): object {
-    if (!schema) return JSON.parse(body);
+    if (!schema) return JSON.parse(body) as object;
     const parser: JTDParser = this.ajv.compileParser(schema as SchemaObject);
     return parser(body) as object;
   }
@@ -22,7 +22,6 @@ export class JSONSerializer implements HttpSerializer {
   response?(body?: string | Buffer | object, schema?: object): Buffer {
     if (!body) return Buffer.from('{}');
     if (!schema) {
-      Logger.trace('response() no schema.', { bodyType: typeof body });
       if (typeof body === 'string') return Buffer.from(body, 'utf-8');
       if (Buffer.isBuffer(body)) return body;
       return Buffer.from(JSON.stringify(body), 'utf-8');

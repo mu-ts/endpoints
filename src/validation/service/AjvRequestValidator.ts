@@ -1,21 +1,31 @@
-import Ajv, { ErrorObject, Options, ValidateFunction } from 'ajv';
-import { HttpRequest } from '../../endpoints/model/HttpRequest';
-import { Validator } from '../model/Validator';
-import { HttpResponse } from '../../endpoints/model/HttpResponse';
-
+import Ajv, { ErrorObject, ValidateFunction } from 'ajv';
 import ajvErrors from 'ajv-errors';
 import ajvFormats from 'ajv-formats';
 import ajvKeywords from 'ajv-keywords';
 
+import { HttpRequest } from '../../endpoints/model/HttpRequest';
+import { HttpResponse } from '../../endpoints/model/HttpResponse';
+import { Headers } from '../../endpoints/services/Headers';
+import { Validator } from '../model/Validator';
+
+export interface ValidationErrorDetail {
+  attribute?: string;
+  message?: string;
+  keyword: string;
+}
+
 export class AjvRequestValidator implements Validator<ErrorObject> {
+  // eslint-disable-next-line security/detect-unsafe-regex -- fixed-length groups, no nested quantifiers
   private static readonly UUID_REGEX = /^(?:urn:uuid:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
+  private readonly compiled: WeakMap<object, ValidateFunction> = new WeakMap();
+
   constructor(
-    private readonly ajv: Ajv = new Ajv({ allErrors: true, validateFormats: false, strict: false } as Options)
+    private readonly ajv: Ajv = new Ajv({ allErrors: true, validateFormats: false, strict: false }),
   ) {
     this.ajv.addKeyword({
       keyword: 'isUUID',
-      validate: (schema: any, data: any) => {
+      validate: (schema: unknown, data: unknown) => {
         if (schema) return typeof data === 'string' && data.trim() !== '' && AjvRequestValidator.UUID_REGEX.test(data);
         return true;
       },
@@ -26,57 +36,45 @@ export class AjvRequestValidator implements Validator<ErrorObject> {
   }
 
   public validate(request: HttpRequest<object>, schema: object): ErrorObject[] | undefined {
-    const validate: ValidateFunction = this.ajv.compile(schema);
-    const body = (typeof request.body === 'string') ? JSON.parse(request.body) : request.body;
+    const validate: ValidateFunction = this.compile(schema);
+    const body: unknown = typeof request.body === 'string' ? JSON.parse(request.body) : request.body;
     if (validate(body)) return undefined;
-
-    const { errors } = validate;
-    if (!errors) return undefined;
-    return errors;
+    return validate.errors ?? undefined;
   }
 
+  /**
+   * Submitted values are never echoed back; only the attribute, message, and keyword.
+   */
   public format(errors: ErrorObject[], request: HttpRequest<object>): HttpResponse {
-    console.log(`AjvRequestValidator -- errors: ${JSON.stringify(errors)}`);
     return {
       body: {
         path: request.path,
         action: request.action,
         errors: errors
-          .filter(({ message}: ErrorObject) => message !== 'must match \"then\" schema')
-          .map(({
-            keyword,
-            message,
-            instancePath,
-            params,
-          }: ErrorObject) => ({
-            attribute: instancePath.substring(1).replace('/', '.') || params.missingProperty || params.additionalProperty,
+          .filter(({ message }: ErrorObject) => message !== 'must match "then" schema')
+          .map(({ keyword, message, instancePath, params }: ErrorObject): ValidationErrorDetail => ({
+            attribute: AjvRequestValidator.attribute(instancePath, params as Record<string, unknown>),
             message,
             keyword,
-          }))
-          .map(({ keyword, message, attribute }) => ({
-            keyword,
-            message,
-            attribute: attribute === '' ? undefined : attribute,
-            data: ['required', 'additionalProperties'].includes(keyword) === false ? this.get(attribute as string, request.body) : undefined,
-          }))
-          .map(({ message, attribute, data }) => ({
-            attribute,
-            message,
-            data: data ? {
-              value: data,
-              type: data ? typeof data : undefined,
-            } : undefined,
-          }))
+          })),
       },
       statusCode: 400,
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': '*',
-      }
+      headers: Headers.get(),
     };
   }
 
-  private get(path: string, payload: any) {
-    return path?.split('.').reduce((accumulator: { [key: string]: any | undefined }, key: string) => (accumulator[key] === undefined ? accumulator : accumulator[key]), payload as { [key: string]: any | undefined });
+  private compile(schema: object): ValidateFunction {
+    let validate: ValidateFunction | undefined = this.compiled.get(schema);
+    if (!validate) {
+      validate = this.ajv.compile(schema);
+      this.compiled.set(schema, validate);
+    }
+    return validate;
+  }
+
+  private static attribute(instancePath: string, params: Record<string, unknown>): string | undefined {
+    const fromPath: string = instancePath.substring(1).replaceAll('/', '.');
+    const attribute: unknown = fromPath || params.missingProperty || params.additionalProperty;
+    return typeof attribute === 'string' && attribute !== '' ? attribute : undefined;
   }
 }

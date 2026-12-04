@@ -1,6 +1,6 @@
 import { HttpResponse } from '../endpoints/model/HttpResponse';
 
-export function response(statusCode?: number, body?: any, headers?: { [key: string]: string }, statusDescription?: string): HttpResponse {
+export function response(statusCode?: number, body?: HttpResponse['body'], headers?: Record<string, string>, statusDescription?: string): HttpResponse {
   return {
     body,
     statusCode,

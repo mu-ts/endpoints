@@ -112,6 +112,26 @@ const router: Router = HttpHandler.instance().serializer('application/xml', xmlS
 
 Use the @cors decorator, which is pretty self-explanatory. If you are using http endpoints instead of rest endpoints then cors should be a cloud formation setting and not something your code needs to handle.
 
+Library-generated responses (400 validation, 501 no route, 500 errors, 400/502 malformed events) carry only the default headers. The library never adds `Access-Control-Allow-Origin: *` on its own; put CORS headers in your defaults if browsers must read those errors.
+
+# Headers
+
+Default headers apply to every response the router returns, and response headers override them.
+
+```
+HttpHandler.instance().headers({ 'X-Frame-Options': 'DENY' });
+
+/** Opt in to the Authvia REST security set (CSP, HSTS, nosniff, frame DENY, Referrer-Policy, Permissions-Policy, no-store). */
+Headers.useAuthviaRestDefaults();
+
+/** Or spread it yourself with overrides. */
+HttpHandler.instance().headers(authviaRestSecurityHeaders({ 'Cache-Control': 'private, max-age=60' }));
+```
+
+# Logging
+
+Logs go through the `@mu-ts/logger` peer under `mu-ts.endpoints.Router`. Raise it with `LOG_LEVEL='info;mu-ts.endpoints.Router debug'`.
+
 # Example
 
 handler.ts
