@@ -1,20 +1,31 @@
 {
   "name": "@mu-ts/endpoints",
-  "version": "2.7.6",
+  "version": "4.0.0-beta.1",
   "description": "Simple REST endpoint and action routing.",
-  "main": "./lib/index",
-  "types": "./lib/index",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
   "author": "matt.filion@gmail.com",
-  "homepage": "https://github.com/mu-ts/rest_endpoints#readme",
+  "homepage": "https://github.com/mu-ts/endpoints#readme",
+  "engines": {
+    "node": "^24.0.0 || >=26"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "beta"
+  },
   "scripts": {
-    "build": "tsc -p .",
-    "clean": "rm -rf coverage lib .nyc_output",
-    "test": "nyc mocha -r ts-node/register spec/**/*.spec.ts",
-    "coverage": "nyc report --reporter=lcov",
-    "coverage-export": "nyc report --reporter=text-lcov > coverage.lcov",
-    "lint": "tslint -p .",
-    "lint-fix": "tslint --fix -p .",
-    "dev-verify": "npm run lint-fix && npm run build"
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "rm -rf coverage lib *.tgz",
+    "clean-all": "rm -rf coverage lib *.tgz node_modules",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "lint": "eslint --quiet .",
+    "lint-all": "eslint .",
+    "lint-fix": "eslint --fix --quiet .",
+    "dev-verify": "npm run lint-fix && npm run build",
+    "dev-total-verify": "npm run dev-verify && npm run test",
+    "prepublishOnly": "npm run clean && npm run build && npm test"
   },
   "files": [
     "lib/*",
@@ -24,60 +35,47 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mu-ts/rest_endpoints.git"
+    "url": "git+https://github.com/mu-ts/endpoints.git"
   },
   "keywords": [
     "AWS",
+    "httpEvent",
     "API Gateway",
-    "rest",
+    "Lambda",
     "endpoints",
     "http"
   ],
-  "licenses": [
-    {
-      "type": "MIT",
-      "url": "https://github.com/jeremyosborne/packagejsonexample/blob/master/LICENSE.txt"
-    }
-  ],
+  "license": "MIT",
   "bugs": {
-    "url": "https://github.com/mu-ts/rest_endpoints/issues"
+    "url": "https://github.com/mu-ts/endpoints/issues"
   },
-  "devDependencies": {
-    "@types/aws-lambda": "^8.10.101",
-    "@types/chai": "^4.3.1",
-    "@types/chai-as-promised": "^7.1.5",
-    "@types/mocha": "^9.1.1",
-    "@types/node": "^18.0.0",
-    "aws-lambda": "^1.0.7",
-    "chai": "^4.3.6",
-    "chai-as-promised": "^7.1.1",
-    "codecov": "^3.8.2",
-    "mocha": "^10.0.0",
-    "nyc": "^15.1.0",
-    "source-map-support": "^0.5.21",
-    "ts-node": "^10.8.1",
-    "tslint": "^5.20.1",
-    "tslint-eslint-rules": "^5.4.0",
-    "typescript": "^4.7.4"
+  "peerDependencies": {
+    "@mu-ts/logger": ">=4.0.0-beta.11"
   },
   "dependencies": {
-    "@mu-ts/logger": "^3.1.1",
-    "reflect-metadata": "^0.1.13"
+    "ajv": "^8.12.0",
+    "ajv-errors": "^3.0.0",
+    "ajv-formats": "^3.0.1",
+    "ajv-keywords": "^5.1.0"
   },
-  "nyc": {
-    "include": [
-      "src/*.ts",
-      "src/**/*.ts"
-    ],
-    "extension": [
-      ".ts"
-    ],
-    "require": [
-      "ts-node/register",
-      "source-map-support/register"
-    ],
-    "sourceMap": true,
-    "instrument": true,
-    "all": true
+  "overrides": {
+    "@mu-ts/logger": "4.0.0-beta.11",
+    "uri-js": "npm:toad-uri-js@^5.0.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@mu-ts/logger": "4.0.0-beta.11",
+    "@stylistic/eslint-plugin": "^5.10.0",
+    "@tsconfig/node24": "^24.0.6",
+    "@types/node": "^24.19.4",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.16.0",
+    "eslint-import-resolver-typescript": "^4.4.5",
+    "eslint-plugin-import-x": "^4.18.1",
+    "eslint-plugin-security": "^4.2.1",
+    "eslint-plugin-sonarjs": "^4.2.3",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
   }
 }
