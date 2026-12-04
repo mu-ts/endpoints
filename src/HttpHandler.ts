@@ -36,6 +36,7 @@ export class HttpHandler {
 
   public objectFactory(objectFactory: ObjectFactory): HttpHandler {
     this._objectFactory = objectFactory;
+    this._router = undefined;
     return this;
   }
 
@@ -46,6 +47,7 @@ export class HttpHandler {
    */
   public validation(validator: string | Validator<unknown>): HttpHandler {
     this.validationService = new ValidationService(validator);
+    this._router = undefined;
     return this;
   }
 
