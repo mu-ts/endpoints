@@ -13,10 +13,16 @@ export class URLEncodedSerializer implements HttpSerializer {
   public request?(body: string): object {
     return body.split('&')
       .reduce((accumulator: Record<string, string>, kvp: string) => {
-        const [key, value] = kvp.split('=');
-        accumulator[key] = decodeURIComponent(value ?? '');
+        const separator: number = kvp.indexOf('=');
+        const key: string = separator === -1 ? kvp : kvp.substring(0, separator);
+        const value: string = separator === -1 ? '' : kvp.substring(separator + 1);
+        accumulator[URLEncodedSerializer.decode(key)] = URLEncodedSerializer.decode(value);
         return accumulator;
       }, {});
+  }
+
+  private static decode(component: string): string {
+    return decodeURIComponent(component.replaceAll('+', ' '));
   }
 
   /**

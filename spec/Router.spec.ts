@@ -95,7 +95,7 @@ describe('Router', () => {
     const event = {
       ...fixture('v2.post'),
       rawPath: '/forms',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'accept': 'application/x-www-form-urlencoded' },
       body: 'name=a%20b',
     };
 

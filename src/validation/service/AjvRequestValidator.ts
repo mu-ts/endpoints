@@ -21,7 +21,7 @@ export class AjvRequestValidator implements Validator<ErrorObject> {
   private readonly compiled: WeakMap<object, ValidateFunction> = new WeakMap();
 
   constructor(
-    private readonly ajv: Ajv = new Ajv({ allErrors: true, validateFormats: false, strict: false }),
+    private readonly ajv: Ajv = new Ajv({ allErrors: true, strict: false }),
   ) {
     this.ajv.addKeyword({
       keyword: 'isUUID',
@@ -73,8 +73,10 @@ export class AjvRequestValidator implements Validator<ErrorObject> {
   }
 
   private static attribute(instancePath: string, params: Record<string, unknown>): string | undefined {
-    const fromPath: string = instancePath.substring(1).replaceAll('/', '.');
-    const attribute: unknown = fromPath || params.missingProperty || params.additionalProperty;
-    return typeof attribute === 'string' && attribute !== '' ? attribute : undefined;
+    const property: unknown = params.missingProperty ?? params.additionalProperty;
+    const segments: string[] = instancePath.split('/').slice(1);
+    if (typeof property === 'string' && property !== '') segments.push(property);
+    const attribute: string = segments.join('.');
+    return attribute === '' ? undefined : attribute;
   }
 }

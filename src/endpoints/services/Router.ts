@@ -53,13 +53,23 @@ export class Router {
     } catch (error) {
       response = Router.failure(error, request !== undefined);
     }
-    return this.finalize(response, request, route);
+    try {
+      return this.finalize(response, request, route);
+    } catch (error) {
+      const failed: HttpResponse = Router.failure(error, true);
+      return { ...failed, body: JSON.stringify(failed.body), headers: Headers.get({ 'Content-Type': 'application/json' }) };
+    }
   }
 
   private async invoke(route: HttpRoute, request: HttpRequest<string | object>, context: LambdaContext): Promise<HttpResponse> {
     if (typeof request.body === 'string') {
       const requestSerializer: HttpSerializer | undefined = this.serializerService.forRequest(request as HttpRequest<string>);
-      if (requestSerializer?.request) request.body = requestSerializer.request(request.body, route.deserialize);
+      try {
+        if (requestSerializer?.request) request.body = requestSerializer.request(request.body, route.deserialize);
+      } catch (error) {
+        logger.warn('Unable to deserialize request body.', error);
+        return { body: { message: 'Malformed request body.' }, statusCode: 400 };
+      }
     }
 
     if (route.validation && this.validationService) {
@@ -74,7 +84,6 @@ export class Router {
     const instance = this.objectFactory.resolve(route.clazz) as Record<string, HttpEndpointFunction>;
     const response: HttpResponse = await instance[route.functionName](request, context);
     response._valid = true;
-    response.headers = { ...response.headers, 'Content-Type': Headers.find(request.headers, 'content-type') ?? 'application/json' };
     return response;
   }
 
@@ -82,7 +91,9 @@ export class Router {
     const schema: object | undefined = response._valid ? route?.serialize : undefined;
     delete response._valid;
 
-    if (response.body) {
+    if (response.isBase64Encoded === true) {
+      if (Buffer.isBuffer(response.body)) response.body = response.body.toString('base64');
+    } else if (response.body) {
       const responseSerializer: HttpSerializer | undefined = this.serializerService.forResponse(response, request);
       /**
        * @see https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-payload-encodings-workflow.html
@@ -90,7 +101,9 @@ export class Router {
       if (responseSerializer?.response) {
         const serialized: Buffer = responseSerializer.response(response.body, schema);
         const isBase64: boolean = responseSerializer.isBase64?.() ?? false;
-        response.headers = { ...response.headers, 'Content-Type': responseSerializer.contentType() || 'application/json' };
+        if (Headers.find(response.headers, 'content-type') === undefined) {
+          response.headers = { ...response.headers, 'Content-Type': responseSerializer.contentType() || 'application/json' };
+        }
         response.body = serialized.toString(isBase64 ? 'base64' : 'utf-8');
         response.isBase64Encoded = isBase64;
       }
