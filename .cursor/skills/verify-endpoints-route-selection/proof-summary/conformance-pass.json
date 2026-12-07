@@ -1,0 +1,44 @@
+{
+  "ok": true,
+  "property": "Lookup uses path:action exact match, else path:ANY, else 501.",
+  "coveredFiles": [
+    "src/endpoints/services/Router.ts",
+    "src/HttpHandler.ts",
+    "src/endpoints/decorators/post.ts",
+    "src/endpoints/decorators/any.ts"
+  ],
+  "cases": [
+    {
+      "httpMethod": "POST",
+      "resource": "/items",
+      "expectedId": "create",
+      "actualId": "create",
+      "statusCode": 201,
+      "ok": true
+    },
+    {
+      "httpMethod": "PUT",
+      "resource": "/items",
+      "expectedId": "catchAll",
+      "actualId": "catchAll",
+      "statusCode": 200,
+      "ok": true
+    },
+    {
+      "httpMethod": "GET",
+      "resource": "/readonly",
+      "expectedId": "onlyGet",
+      "actualId": "onlyGet",
+      "statusCode": 200,
+      "ok": true
+    },
+    {
+      "httpMethod": "DELETE",
+      "resource": "/missing",
+      "expectedId": null,
+      "actualId": null,
+      "statusCode": 501,
+      "ok": true
+    }
+  ]
+}

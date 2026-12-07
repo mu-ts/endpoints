@@ -1,0 +1,285 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { get } from '../src/endpoints/decorators/get';
+import { post } from '../src/endpoints/decorators/post';
+import { HttpRequest } from '../src/endpoints/model/HttpRequest';
+import { HttpResponse } from '../src/endpoints/model/HttpResponse';
+import { Headers } from '../src/endpoints/services/Headers';
+import { Router } from '../src/endpoints/services/Router';
+import { HttpHandler } from '../src/HttpHandler';
+import { context, fixture, parseBody, resetAll, v1Get } from './support';
+
+const schema = {
+  type: 'object',
+  required: ['name'],
+  properties: {
+    name: { type: 'string' },
+    card: {
+      type: 'object',
+      properties: { billing: { type: 'object', properties: { zip: { type: 'string', pattern: '^[0-9]{5}$' } } } },
+    },
+  },
+};
+
+function defineEndpoints(): unknown {
+  class Things {
+    @get('/my/path/{thing-id}')
+    public getThing(request: HttpRequest<unknown>): Promise<HttpResponse> {
+      return Promise.resolve({ statusCode: 200, body: { id: request.pathParameters?.['thing-id'] } });
+    }
+
+    @post('/my/path', schema)
+    public createThing(request: HttpRequest<unknown>): Promise<HttpResponse> {
+      return Promise.resolve({ statusCode: 201, body: { received: request.body } });
+    }
+
+    @post('/forms')
+    public form(request: HttpRequest<unknown>): Promise<HttpResponse> {
+      return Promise.resolve({ statusCode: 200, body: request.body as Record<string, string> });
+    }
+
+    @get('/boom')
+    public boom(): Promise<HttpResponse> {
+      return Promise.reject(new Error('kaboom'));
+    }
+  }
+  return Things;
+}
+
+function router(): Router {
+  return HttpHandler.instance().router();
+}
+
+function v2Post(body: unknown, headers: Record<string, string> = { 'content-type': 'application/json' }) {
+  return { ...fixture('v2.post'), headers, body: JSON.stringify(body) };
+}
+
+describe('Router', () => {
+  beforeEach(() => {
+    resetAll();
+    defineEndpoints();
+  });
+
+  it('registers routes in the registry returned by routes()', () => {
+    expect(Object.keys(Router.routes()).sort((a: string, b: string) => a.localeCompare(b))).toEqual(['/boom:GET', '/forms:POST', '/my/path:POST', '/my/path/{thing-id}:GET']);
+    Router.resetForTests();
+    expect(Router.routes()).toEqual({});
+  });
+
+  it('routes a REST v1 event to the decorated method', async () => {
+    const response = await router().handle(v1Get(), context);
+
+    expect(response.statusCode).toBe(200);
+    expect(parseBody(response.body)).toEqual({ id: 'some' });
+    expect(response.headers?.['Content-Type']).toBe('application/json');
+    expect(response.isBase64Encoded).toBe(false);
+  });
+
+  it('routes an HTTP API v2 $default event by rawPath', async () => {
+    const response = await router().handle(v2Post({ name: 'widget' }), context);
+
+    expect(response.statusCode).toBe(201);
+    expect(parseBody(response.body)).toEqual({ received: { name: 'widget' } });
+  });
+
+  it('decodes base64 bodies before deserializing', async () => {
+    const event = { ...v2Post({}), body: Buffer.from(JSON.stringify({ name: 'b64' })).toString('base64'), isBase64Encoded: true };
+
+    const response = await router().handle(event, context);
+
+    expect(response.statusCode).toBe(201);
+    expect(parseBody(response.body)).toEqual({ received: { name: 'b64' } });
+  });
+
+  it('finds the request content-type case-insensitively', async () => {
+    const event = {
+      ...fixture('v2.post'),
+      rawPath: '/forms',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'accept': 'application/x-www-form-urlencoded' },
+      body: 'name=a%20b',
+    };
+
+    const response = await router().handle(event, context);
+
+    expect(response.body).toBe('name=a%20b');
+    expect(response.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
+  });
+
+  it('returns 400 for malformed JSON bodies and 500 for invalid deserialize schemas', async () => {
+    class BadSchema {
+      @post('/bad-schema', undefined, { type: 'not-a-jtd-schema' })
+      public create(_request: HttpRequest<unknown>): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 201, body: { ok: true } });
+      }
+    }
+    expect(BadSchema.name).toBe('BadSchema');
+
+    const badJson = await router().handle({ ...v2Post({}), body: '{not-json' }, context);
+    expect(badJson.statusCode).toBe(400);
+    expect(parseBody(badJson.body)).toEqual({ message: 'Malformed request body.' });
+
+    const schemaFault = await router().handle({
+      ...fixture('v2.post'),
+      rawPath: '/bad-schema',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'ok' }),
+    }, context);
+    expect(schemaFault.statusCode).toBe(500);
+    expect(parseBody(schemaFault.body)).toEqual({
+      message: 'Validation schema for this route is invalid. Check your schema using a JSON schema validator.',
+    });
+  });
+
+  it('aligns Content-Type with the Accept-chosen serializer even when the handler set another type', async () => {
+    class Typed {
+      @get('/typed')
+      public typed(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          headers: { 'Content-Type': 'application/json' },
+          body: { name: 'widget' },
+        });
+      }
+    }
+    expect(Typed.name).toBe('Typed');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/typed',
+      path: '/typed',
+      headers: { accept: 'application/x-www-form-urlencoded' },
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('name=widget');
+    expect(response.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
+    expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['Content-Type']);
+  });
+
+  it('replaces a lowercase content-type header instead of duplicating Content-Type', async () => {
+    class Lower {
+      @get('/lower-ct')
+      public lower(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          headers: { 'content-type': 'application/json' },
+          body: { name: 'widget' },
+        });
+      }
+    }
+    expect(Lower.name).toBe('Lower');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/lower-ct',
+      path: '/lower-ct',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(parseBody(response.body)).toEqual({ name: 'widget' });
+    expect(response.headers?.['Content-Type']).toBe('application/json');
+    expect(response.headers?.['content-type']).toBeUndefined();
+    expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['Content-Type']);
+  });
+
+  it('preserves an explicit content type for string pass-through when JSON is only the fallback', async () => {
+    class Csv {
+      @get('/csv')
+      public csv(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/csv' },
+          body: 'name,qty\nwidget,1',
+        });
+      }
+    }
+    expect(Csv.name).toBe('Csv');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/csv',
+      path: '/csv',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('name,qty\nwidget,1');
+    expect(response.headers?.['Content-Type']).toBe('text/csv');
+    expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['Content-Type']);
+  });
+
+  it('returns 501 with default headers when no route matches', async () => {
+    Headers.default({ 'X-Frame-Options': 'DENY' });
+
+    const response = await router().handle({ ...v1Get(), resource: '/nope' }, context);
+
+    expect(response.statusCode).toBe(501);
+    expect(parseBody(response.body)).toMatchObject({ awsRequestId: 'request-1' });
+    expect(response.headers?.['X-Frame-Options']).toBe('DENY');
+  });
+
+  it('returns 500 with default headers when the endpoint throws', async () => {
+    Headers.default({ 'X-Frame-Options': 'DENY' });
+
+    const response = await router().handle({ ...v1Get(), resource: '/boom', path: '/boom' }, context);
+
+    expect(response.statusCode).toBe(500);
+    expect(parseBody(response.body)).toEqual({ message: 'Unhandled error encountered.' });
+    expect(response.headers?.['X-Frame-Options']).toBe('DENY');
+  });
+
+  describe('validation 400', () => {
+    it('reports attribute, message, and keyword without echoing submitted values', async () => {
+      const response = await router().handle(v2Post({ card: { billing: { zip: 'SECRET-ZIP' } } }), context);
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body).not.toContain('SECRET-ZIP');
+      const { errors } = parseBody(response.body) as { errors: Record<string, unknown>[] };
+      expect(errors).toEqual(expect.arrayContaining([
+        expect.objectContaining({ attribute: 'name', keyword: 'required' }),
+        expect.objectContaining({ attribute: 'card.billing.zip', keyword: 'pattern' }),
+      ]));
+      for (const error of errors) expect(Object.keys(error).sort((a: string, b: string) => a.localeCompare(b))).toEqual(['attribute', 'keyword', 'message']);
+    });
+
+    it('uses only the configured default headers, never a forced CORS *', async () => {
+      Headers.useAuthviaRestDefaults();
+
+      const response = await router().handle(v2Post({}), context);
+
+      expect(response.statusCode).toBe(400);
+      expect(response.headers?.['Access-Control-Allow-Origin']).toBeUndefined();
+      expect(response.headers?.['Access-Control-Allow-Headers']).toBeUndefined();
+      expect(response.headers?.['X-Frame-Options']).toBe('DENY');
+      expect(response.headers?.['Strict-Transport-Security']).toContain('max-age=');
+    });
+  });
+
+  describe('malformed events', () => {
+    it.each([
+      ['null', null],
+      ['a string', 'not-an-event'],
+      ['v2 without requestContext', { version: '2.0', rawPath: '/my/path' }],
+      ['v1 without httpMethod', { resource: '/my/path', path: '/my/path' }],
+    ])('returns 400 for %s instead of throwing', async (_label: string, event: unknown) => {
+      Headers.default({ 'X-Frame-Options': 'DENY' });
+
+      const response = await router().handle(event, context);
+
+      expect(response.statusCode).toBe(400);
+      expect(parseBody(response.body)).toEqual({ message: 'Malformed request event.' });
+      expect(response.headers?.['X-Frame-Options']).toBe('DENY');
+    });
+
+    it('returns 502 when reading the event fails unexpectedly', async () => {
+      const event = Object.defineProperty({}, 'version', {
+        get: () => {
+          throw new Error('bad getter');
+        },
+      });
+
+      const response = await router().handle(event, context);
+
+      expect(response.statusCode).toBe(502);
+    });
+  });
+});
