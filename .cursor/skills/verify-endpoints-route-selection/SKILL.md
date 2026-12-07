@@ -36,7 +36,7 @@ No JS/TS program verifier is wired in this repo. Do not replace the conformance 
 | Files | `src/EndpointRouter.ts`, `src/EndpointRoutes.ts` |
 | Functions | `EndpointRouter.handle`, `EndpointRoutes.register`, `EndpointRoutes.init` |
 | Model | `.cursor/skills/verify-endpoints-route-selection/model/EndpointRouteSelection.tla` |
-| Last sync commit | `SYNC_COMMIT_PLACEHOLDER` — move forward only after you confirm the model and check still describe the code at that commit |
+| Last sync commit | `426114dcceb7f39bc18aa2e84fa05da6a4d57e86` — move forward only after you confirm the model and check still describe the code at that commit |
 
 ## Bounds and assumptions
 
