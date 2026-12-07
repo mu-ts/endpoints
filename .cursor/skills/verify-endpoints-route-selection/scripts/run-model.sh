@@ -24,6 +24,16 @@ if [[ -z "$TLA2TOOLS" || ! -f "$TLA2TOOLS" ]]; then
 fi
 JAVA_BIN="${JAVA:-java}"
 
+for required in "$MODEL" "$CFG_OK" "$CFG_BROKEN"; do
+  if [[ ! -f "$required" ]]; then
+    echo "Missing required model file: $required" >&2
+    exit 2
+  fi
+done
+
+# TLC prints this exact line when RouteSelectionSafe fails.
+INVARIANT_VIOLATION_MARK='Invariant RouteSelectionSafe is violated'
+
 run_tlc() {
   local cfg="$1"
   local label="$2"
@@ -37,18 +47,32 @@ run_tlc() {
   ) | tee "$log"
   local ec=${PIPESTATUS[0]}
   set -e
+
   if [[ "$expect_fail" -eq 0 ]]; then
     if [[ "$ec" -ne 0 ]]; then
       echo "TLC $label expected PASS, got exit $ec (log $log)" >&2
       exit "$ec"
     fi
+    if grep -F -q "$INVARIANT_VIOLATION_MARK" "$log"; then
+      echo "TLC $label exited 0 but log reports invariant violation (log $log)" >&2
+      exit 1
+    fi
+    if ! grep -F -q 'Model checking completed. No error has been found.' "$log"; then
+      echo "TLC $label missing success marker in log $log" >&2
+      exit 1
+    fi
     echo "TLC $label PASS (log $log)"
   else
+    # Negative control: only accept a real RouteSelectionSafe violation.
     if [[ "$ec" -eq 0 ]]; then
       echo "TLC $label expected FAIL (ascending sort), got PASS (log $log)" >&2
       exit 1
     fi
-    echo "TLC $label FAIL as expected (log $log)"
+    if ! grep -F -q "$INVARIANT_VIOLATION_MARK" "$log"; then
+      echo "TLC $label exited $ec without '$INVARIANT_VIOLATION_MARK' — not a valid negative control (log $log)" >&2
+      exit 1
+    fi
+    echo "TLC $label FAIL as expected — RouteSelectionSafe violated (log $log)"
   fi
 }
 
@@ -65,4 +89,4 @@ fi
 
 run_tlc "$CFG_OK" "pass" 0
 run_tlc "$CFG_BROKEN" "broken" 1
-echo "Model check complete: correct cfg passes; ascending-sort cfg fails."
+echo "Model check complete: correct cfg passes; ascending-sort cfg violates RouteSelectionSafe."
