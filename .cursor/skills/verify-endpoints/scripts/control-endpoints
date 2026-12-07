@@ -80,10 +80,11 @@ cmd_doctor() {
     doctor_line "doctor.node=$(node -v)"
     local major
     major="$(node -p "process.versions.node.split('.')[0]")"
-    if [[ "$major" -lt 24 ]]; then
-      doctor_line "doctor.node_engines=warn (package engines prefer ^24 || >=26; current major=$major)"
-    else
+    # Match package.json engines: ^24.0.0 || >=26 (Node 25 excluded)
+    if [[ "$major" -eq 24 || "$major" -ge 26 ]]; then
       doctor_line "doctor.node_engines=ok"
+    else
+      doctor_line "doctor.node_engines=warn (package engines prefer ^24 || >=26; current major=$major)"
     fi
   fi
   if [[ ! -d node_modules ]]; then

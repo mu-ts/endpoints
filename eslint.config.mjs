@@ -27,6 +27,8 @@ export default tseslint.config(
       'lib/**',
       '.build/**',
       'spec/**/*.js',
+      // Verification skill harnesses are plain Node scripts outside tsconfig
+      '.cursor/**',
       'eslint.config.mjs',
       'vitest.config.mts',
     ],
