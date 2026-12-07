@@ -37,7 +37,7 @@ TLC alone does not execute TypeScript.
 | Files | `src/endpoints/services/Router.ts`, `src/HttpHandler.ts`, decorator modules under `src/endpoints/decorators/` |
 | Functions | `Router.handle`, `Router.register`, `Router.routes` |
 | Model | `.cursor/skills/verify-endpoints-route-selection/model/EndpointRouteSelection.tla` |
-| Last sync commit | `SYNC_COMMIT_PLACEHOLDER` |
+| Last sync commit | `71508355f1d619e5532e2e59970e125bd0627628` |
 
 ## Bounds and assumptions
 
