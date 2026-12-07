@@ -1,38 +1,16 @@
 #!/usr/bin/env bash
-# Run the TLA+ route-selection model. Prefer /statechart for reading results.
+# Run the TLA+ route-selection model (correct + broken cfgs). Prefer /statechart for charts.
 set -euo pipefail
 
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL_DIR="$SKILL_DIR/model"
 MODEL="$MODEL_DIR/EndpointRouteSelection.tla"
-CFG="$MODEL_DIR/EndpointRouteSelection.cfg"
+CFG_OK="$MODEL_DIR/EndpointRouteSelection.cfg"
+CFG_BROKEN="$MODEL_DIR/EndpointRouteSelectionBroken.cfg"
 VIEW="$MODEL_DIR/view.mjs"
 OUT="${1:-}"
 PROOF_DIR="$SKILL_DIR/proof/tlc"
 mkdir -p "$PROOF_DIR"
-
-STATECHART="$(find "$HOME/.cursor/plugins" -path '*/skills/statechart/scripts/statechart' 2>/dev/null | head -n1 || true)"
-
-if [[ -n "$STATECHART" && -x "$STATECHART" ]]; then
-  if [[ -z "$OUT" ]]; then
-    OUT="$(mktemp -d /tmp/endpoints-route-selection-statechart-XXXXXX)"
-  fi
-  mkdir -p "$OUT"
-  if [[ -n "$(ls -A "$OUT" 2>/dev/null || true)" ]]; then
-    echo "out dir must be empty: $OUT" >&2
-    exit 2
-  fi
-  echo "Running /statechart via $STATECHART (OUT=$OUT)"
-  set +e
-  "$STATECHART" "$MODEL" --config "$CFG" --view "$VIEW" --out "$OUT"
-  sc=$?
-  set -e
-  if [[ "$sc" -eq 0 && -n "$(ls -A "$OUT" 2>/dev/null || true)" ]]; then
-    echo "Read $OUT/report.md with /statechart. Do not copy statechart CLI flags into other docs."
-    exit 0
-  fi
-  echo "statechart did not produce a report (exit $sc); falling back to TLC" >&2
-fi
 
 TLA2TOOLS="${TLA2TOOLS:-}"
 if [[ -z "$TLA2TOOLS" ]]; then
@@ -45,10 +23,46 @@ if [[ -z "$TLA2TOOLS" || ! -f "$TLA2TOOLS" ]]; then
   exit 2
 fi
 JAVA_BIN="${JAVA:-java}"
-LOG="$PROOF_DIR/tlc-$(date -u +%Y%m%dT%H%M%SZ).log"
-echo "Running TLC with $TLA2TOOLS"
-(
-  cd "$MODEL_DIR"
-  "$JAVA_BIN" -XX:+UseParallelGC -cp "$TLA2TOOLS" tlc2.TLC -config EndpointRouteSelection.cfg -workers auto -deadlock EndpointRouteSelection
-) | tee "$LOG"
-echo "TLC log: $LOG"
+
+run_tlc() {
+  local cfg="$1"
+  local label="$2"
+  local expect_fail="${3:-0}"
+  local log="$PROOF_DIR/tlc-${label}-$(date -u +%Y%m%dT%H%M%SZ).log"
+  echo "Running TLC ($label) with $cfg"
+  set +e
+  (
+    cd "$MODEL_DIR"
+    "$JAVA_BIN" -XX:+UseParallelGC -cp "$TLA2TOOLS" tlc2.TLC -config "$(basename "$cfg")" -workers auto -deadlock EndpointRouteSelection
+  ) | tee "$log"
+  local ec=${PIPESTATUS[0]}
+  set -e
+  if [[ "$expect_fail" -eq 0 ]]; then
+    if [[ "$ec" -ne 0 ]]; then
+      echo "TLC $label expected PASS, got exit $ec (log $log)" >&2
+      exit "$ec"
+    fi
+    echo "TLC $label PASS (log $log)"
+  else
+    if [[ "$ec" -eq 0 ]]; then
+      echo "TLC $label expected FAIL (ascending sort), got PASS (log $log)" >&2
+      exit 1
+    fi
+    echo "TLC $label FAIL as expected (log $log)"
+  fi
+}
+
+STATECHART="$(find "$HOME/.cursor/plugins" -path '*/skills/statechart/scripts/statechart' 2>/dev/null | head -n1 || true)"
+if [[ -n "$STATECHART" && -x "$STATECHART" && -n "$OUT" ]]; then
+  mkdir -p "$OUT"
+  if [[ -z "$(ls -A "$OUT" 2>/dev/null || true)" ]]; then
+    echo "Attempting /statechart chart into $OUT"
+    set +e
+    TLA2TOOLS="$TLA2TOOLS" JAVA="$JAVA_BIN" "$STATECHART" "$MODEL" --config "$CFG_OK" --view "$VIEW" --out "$OUT"
+    set -e
+  fi
+fi
+
+run_tlc "$CFG_OK" "pass" 0
+run_tlc "$CFG_BROKEN" "broken" 1
+echo "Model check complete: correct cfg passes; ascending-sort cfg fails."

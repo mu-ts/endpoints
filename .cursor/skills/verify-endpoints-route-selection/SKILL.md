@@ -24,10 +24,10 @@ A change touches this verification when it edits any of:
 
 | Layer | Tool | Why |
 |-------|------|-----|
-| Design rule over every condition/return flag on the fixed 4-route table | TLA+ / TLC via `/statechart` | Exhaustive exploration of try-order and 501 cases in a small model of `handle()` |
-| Real TypeScript router | `scripts/check-route-selection.js` | Conformance against `EndpointRouter.handle`; catches product-code breaks the model alone would miss |
+| Design rule over every condition/return flag on the fixed 4-route table | TLA+ / TLC (`run-model.sh`) | Operational try-order scan (`ImplChosen`) vs declarative highest-priority returning rule (`PropertyChosen`). Correct cfg (`SortDescending=TRUE`) must pass; broken cfg (`FALSE`) must fail. Charts: `/statechart`. |
+| Real TypeScript router | `scripts/check-route-selection.js` | Loads `lib/` and drives `EndpointRouter.handle`; this is what catches product-code sort/filter bugs |
 
-No JS/TS program verifier is wired in this repo. Do not replace the conformance script with a hand-wavy reimplementation of `handle` that never loads `lib/`.
+TLC alone does not execute TypeScript. A green model without a green conformance script does not clear a `handle()` change.
 
 ## Coverage record
 
@@ -53,14 +53,14 @@ From the repo root, after `lib/` exists (`npm run build` or `control-endpoints l
 # 1) Code conformance (must stay green on master-shaped code)
 node .cursor/skills/verify-endpoints-route-selection/scripts/check-route-selection.js
 
-# 2) Exhaustive model — prefer /statechart for reading results
+# 2) Model: correct cfg PASS + ascending-sort cfg FAIL
 TLA2TOOLS=/path/to/tla2tools.jar \
   .cursor/skills/verify-endpoints-route-selection/scripts/run-model.sh /tmp/endpoints-route-selection-out
 ```
 
-`run-model.sh` tries `/statechart` first, then falls back to TLC when `TLA2TOOLS` points at `tla2tools.jar` (Java 11+). Do not copy statechart CLI flags into other docs; invoke `/statechart` by name when interpreting violations or charts.
+`run-model.sh` requires `TLA2TOOLS` (`tla2tools.jar`, Java 11+). It optionally charts the correct model with `/statechart` when an empty out dir is passed. Do not copy statechart CLI flags into other docs.
 
-Proof artifacts from the conformance script land in `.cursor/skills/verify-endpoints-route-selection/proof/` (gitignored). Committed excerpts live in `proof-summary/`. Model charts go to the out directory you pass (keep under `/tmp` or outside the repo).
+Proof artifacts land in `.cursor/skills/verify-endpoints-route-selection/proof/` (gitignored). Committed excerpts live in `proof-summary/`.
 
 ## Distinguish real bugs from modeling errors
 

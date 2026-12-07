@@ -37,7 +37,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Route dispatch](./route-dispatch.md) covers priority, conditions, fallthrough, and 501.
+- [Route dispatch](./route-dispatch.md) covers priority, conditions, `@endpoint` undefined→501, and unmatched 501.
 - [Response redaction](./redaction.md) covers `@redacted` stripping and scope/role exceptions.
 - [JSON body](./json-body.md) covers `application/json` deserialize into `event.body` with `rawBody` preserved.
 - [Default headers](./default-headers.md) covers `EndpointRouter.setDefaultHeaders` on responses.

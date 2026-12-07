@@ -6,29 +6,31 @@
 (*   src/EndpointRouter.ts  — handle() filter / sort / first truthy response  *)
 (*   src/EndpointRoutes.ts  — register() / init() route table                 *)
 (*                                                                            *)
-(* The fixed route table mirrors the verify-endpoints route-dispatch harness: *)
-(*   promote      POST  priority 50  (condition: body.action = "promote")     *)
-(*   update       POST  priority 0   (no condition)                           *)
-(*   fallthrough  PUT   priority 100 (may return undefined)                   *)
-(*   after        PUT   priority 10                                           *)
+(* Fixed route table (priorities scaled, same order as 100/50/10/0):          *)
+(*   fallthrough  PUT   priority 3                                            *)
+(*   promote      POST  priority 2                                            *)
+(*   after        PUT   priority 1                                            *)
+(*   update       POST  priority 0                                            *)
 (*                                                                            *)
-(* Property: among routes that match the request resource and HTTP method     *)
-(* and whose condition passes, handlers run highest-priority first; the first *)
-(* handler that returns a response wins; if none do, the outcome is 501.      *)
+(* Two layers (must differ or the check is tautological):                     *)
+(*   ImplChosen  — operational scan of Eligible in try-order (SortDescending  *)
+(*                 TRUE mirrors handle(); FALSE is ascending / broken).       *)
+(*   PropertyChosen — declarative: highest-priority returning eligible, or    *)
+(*                 None (501). Always descending; independent of the scan.    *)
 (*                                                                            *)
-(* Harm if broken: traffic hits the wrong endpoint, or returns 501 while a    *)
-(* valid lower-priority handler exists.                                       *)
+(* Invariant RouteSelectionSafe: ImplChosen = PropertyChosen.                 *)
+(* With SortDescending = FALSE the invariant fails (see Broken cfg).          *)
 (*                                                                            *)
-(* Bounds: one resource template; actions POST|PUT|DELETE; four routes with   *)
-(* fixed priorities; every combination of condition-pass and returns-response *)
-(* flags. This checks the selection rule over that finite model, not the full *)
-(* TypeScript runtime, serializers, or validation.                            *)
+(* This finite model does not execute TypeScript. Product-code conformance is *)
+(* scripts/check-route-selection.js.                                          *)
 (******************************************************************************)
 EXTENDS Naturals, FiniteSets, TLC
 
-CONSTANTS None
+CONSTANTS None, SortDescending
 
-ASSUME None \notin {"promote", "update", "fallthrough", "after"}
+ASSUME
+  /\ None \notin {"promote", "update", "fallthrough", "after"}
+  /\ SortDescending \in BOOLEAN
 
 RouteIds == {"promote", "update", "fallthrough", "after"}
 
@@ -46,7 +48,6 @@ ActionOf == [
   after |-> "PUT"
 ]
 
-\* Scaled priorities keeping the same total order as 50, 0, 100, 10.
 PriorityOf == [
   promote |-> 2,
   update |-> 0,
@@ -57,11 +58,11 @@ PriorityOf == [
 ReqResource == "/v1/users/{user-id}"
 
 VARIABLES
-  reqAction,       \* "POST" | "PUT" | "DELETE"
-  condPass,        \* [RouteIds -> BOOLEAN]
-  returnsResp,     \* [RouteIds -> BOOLEAN]
-  chosen,          \* RouteIds \union {None}
-  phase            \* "config" | "done"
+  reqAction,
+  condPass,
+  returnsResp,
+  chosen,
+  phase
 
 vars == <<reqAction, condPass, returnsResp, chosen, phase>>
 
@@ -73,13 +74,31 @@ Eligible ==
       /\ ActionOf[r] = reqAction
       /\ condPass[r] }
 
-Precedes(a, b) == PriorityOf[a] > PriorityOf[b]
+\* Declarative total order used by the property (always descending priority).
+HigherPriority(a, b) == PriorityOf[a] > PriorityOf[b]
 
-CorrectChosen ==
+\* Operational try-order: descending when SortDescending, else ascending.
+TryPrecedes(a, b) ==
+  IF SortDescending THEN HigherPriority(a, b) ELSE HigherPriority(b, a)
+
+\* Operational scan over a finite remaining set (enumerable for TLC).
+\* Picks the next candidate in try-order, like handle()'s sorted for-loop.
+RECURSIVE ScanSet(_)
+ScanSet(remaining) ==
+  IF remaining = {} THEN None
+  ELSE LET next == CHOOSE r \in remaining :
+                     \A o \in remaining : r = o \/ TryPrecedes(r, o)
+       IN IF returnsResp[next] THEN next
+          ELSE ScanSet(remaining \ {next})
+
+ImplChosen == ScanSet(Eligible)
+
+\* Declarative property: max-priority returning eligible, else None.
+PropertyChosen ==
   LET returning == { r \in Eligible : returnsResp[r] }
   IN IF returning = {} THEN None
      ELSE CHOOSE r \in returning :
-            \A o \in returning : r = o \/ Precedes(r, o)
+            \A o \in returning : r = o \/ HigherPriority(r, o)
 
 -----------------------------------------------------------------------------
 
@@ -99,7 +118,7 @@ Init ==
 
 Select ==
   /\ phase = "config"
-  /\ chosen' = CorrectChosen
+  /\ chosen' = ImplChosen
   /\ phase' = "done"
   /\ UNCHANGED <<reqAction, condPass, returnsResp>>
 
@@ -113,17 +132,18 @@ Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 
-SelectionMatchesHandle ==
-  phase = "done" => chosen = CorrectChosen
+\* Impl must match the declarative highest-priority-returning rule.
+SelectionMatchesProperty ==
+  phase = "done" => chosen = PropertyChosen
 
 ChosenIsEligibleReturning ==
   chosen \in RouteIds =>
     /\ chosen \in Eligible
     /\ returnsResp[chosen]
 
-NoBetterReturningSkipped ==
+NoHigherPriorityReturningSkipped ==
   chosen \in RouteIds =>
-    ~\E o \in Eligible : returnsResp[o] /\ Precedes(o, chosen)
+    ~\E o \in Eligible : returnsResp[o] /\ HigherPriority(o, chosen)
 
 NoneIffNoReturningEligible ==
   phase = "done" =>
@@ -131,9 +151,9 @@ NoneIffNoReturningEligible ==
 
 RouteSelectionSafe ==
   /\ TypeOK
-  /\ SelectionMatchesHandle
+  /\ SelectionMatchesProperty
   /\ ChosenIsEligibleReturning
-  /\ NoBetterReturningSkipped
+  /\ NoHigherPriorityReturningSkipped
   /\ NoneIffNoReturningEligible
 
 =============================================================================

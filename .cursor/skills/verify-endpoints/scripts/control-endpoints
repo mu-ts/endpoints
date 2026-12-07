@@ -64,42 +64,47 @@ cmd_doctor() {
   ensure_scratch
   cd "$ROOT"
   local ok=1
-  {
-    echo "doctor.run_id=$RUN_ID"
-    echo "doctor.root=$ROOT"
-    if ! command -v node >/dev/null; then
-      echo "doctor.node=missing"
-      ok=0
-    else
-      echo "doctor.node=$(node -v)"
-    fi
-    if [[ ! -d node_modules ]]; then
-      echo "doctor.node_modules=missing"
-      ok=0
-    else
-      echo "doctor.node_modules=present"
-    fi
-    if [[ ! -f lib/index.js ]]; then
-      echo "doctor.lib=missing (run launch)"
-      ok=0
-    else
-      echo "doctor.lib=present"
-    fi
-    if [[ -f lib/EndpointRouter.js ]]; then
-      echo "doctor.endpoint_router=present"
-    else
-      echo "doctor.endpoint_router=missing"
-      ok=0
-    fi
-    if node -e "const m=require('./lib/index.js'); if(!m.EndpointRouter||!m.endpoint||!m.endpoints) process.exit(2);" 2>/dev/null; then
-      echo "doctor.require=ok"
-    else
-      echo "doctor.require=fail"
-      ok=0
-    fi
-    # Isolation warning: routes live in a process-global singleton.
-    echo "doctor.isolation=process-global EndpointRoutes; drive spawns a fresh Node process per feature"
-  } | tee "$SCRATCH/doctor.log"
+  local log="$SCRATCH/doctor.log"
+  : >"$log"
+
+  doctor_line() {
+    echo "$1" | tee -a "$log"
+  }
+
+  doctor_line "doctor.run_id=$RUN_ID"
+  doctor_line "doctor.root=$ROOT"
+  if ! command -v node >/dev/null; then
+    doctor_line "doctor.node=missing"
+    ok=0
+  else
+    doctor_line "doctor.node=$(node -v)"
+  fi
+  if [[ ! -d node_modules ]]; then
+    doctor_line "doctor.node_modules=missing"
+    ok=0
+  else
+    doctor_line "doctor.node_modules=present"
+  fi
+  if [[ ! -f lib/index.js ]]; then
+    doctor_line "doctor.lib=missing (run launch)"
+    ok=0
+  else
+    doctor_line "doctor.lib=present"
+  fi
+  if [[ -f lib/EndpointRouter.js ]]; then
+    doctor_line "doctor.endpoint_router=present"
+  else
+    doctor_line "doctor.endpoint_router=missing"
+    ok=0
+  fi
+  if node -e "const m=require('./lib/index.js'); if(!m.EndpointRouter||!m.endpoint||!m.endpoints) process.exit(2);" 2>/dev/null; then
+    doctor_line "doctor.require=ok"
+  else
+    doctor_line "doctor.require=fail"
+    ok=0
+  fi
+  # Isolation warning: routes live in a process-global singleton.
+  doctor_line "doctor.isolation=process-global EndpointRoutes; drive spawns a fresh Node process per feature"
 
   if [[ "$ok" -ne 1 ]]; then
     echo "doctor: FAIL" >&2
