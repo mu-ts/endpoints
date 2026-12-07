@@ -1,10 +1,9 @@
-Ascending SortDescending=FALSE must violate RouteSelectionSafe.
-Counterexample shape: POST with promote+update both returning → ImplChosen=update, PropertyChosen=promote.
+PreferExactFirst=FALSE must violate RouteSelectionSafe (ANY before exact).
 
-Finished computing initial states: 768 distinct states generated at 2026-12-07 22:40:58.
+Finished computing initial states: 12 distinct states generated at 2026-12-07 23:19:52.
 Error: Invariant RouteSelectionSafe is violated.
 Error: The behavior up to this point is:
 /\ chosen = None
-/\ chosen = "update"
-976 states generated, 976 distinct states found, 764 states left on queue.
-Finished in 00s at (2026-12-07 22:40:58)
+/\ chosen = "catchAll"
+35 states generated, 24 distinct states found, 0 states left on queue.
+Finished in 00s at (2026-12-07 23:19:52)

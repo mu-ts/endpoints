@@ -1,21 +1,11 @@
 'use strict';
 
-/**
- * User-facing feature: default response headers plus X-REQUEST-ID from the decorator wrapper path.
- * This harness registers through EndpointRoutes directly (same registry @endpoint uses).
- * X-REQUEST-ID is added by the @endpoint wrapper; without that wrapper we assert defaults only,
- * then assert router still returns the handler body.
- */
 const fs = require('fs');
 const path = require('path');
 
-require('reflect-metadata');
-
 const root = process.env.ENDPOINTS_VERIFY_ROOT || path.resolve(__dirname, '../../../..');
-const { EndpointRouter } = require(path.join(root, 'lib/EndpointRouter'));
-const { EndpointRoutes } = require(path.join(root, 'lib/EndpointRoutes'));
-const { HTTPAPIGatewayProxyResult } = require(path.join(root, 'lib/HTTPAPIGatewayProxyResult'));
-const { mockEvent, mockContext } = require('./helpers/mock-event');
+const { HttpHandler, Router, Headers, get } = require(path.join(root, 'lib'));
+const { mockEvent, mockContext, parseBody } = require('./helpers/mock-event');
 
 const artifactsDir = process.env.ENDPOINTS_VERIFY_ARTIFACTS_DIR;
 if (!artifactsDir) {
@@ -24,50 +14,51 @@ if (!artifactsDir) {
 }
 fs.mkdirSync(artifactsDir, { recursive: true });
 
-EndpointRouter.setDefaultHeaders({
-  Server: 'endpoints-verify',
-  'X-Powered-By': 'mu-ts-endpoints',
-  'Content-Type': 'application/json',
-});
+Router.resetForTests();
+HttpHandler.resetForTests();
+Headers.resetForTests();
 
 class HeaderDemo {
   ping() {
-    return Promise.resolve(
-      HTTPAPIGatewayProxyResult.setBody({ pong: true }).setStatusCode(200).addHeader('X-Custom', '1')
-    );
+    return Promise.resolve({ statusCode: 200, body: { pong: true } });
   }
 }
 
-const proto = HeaderDemo.prototype;
-const descriptor = Object.getOwnPropertyDescriptor(proto, 'ping');
-EndpointRoutes.register(proto, '/ping', 'GET', descriptor.value, descriptor);
-EndpointRoutes.init(HeaderDemo, '/v1');
+const descriptor = Object.getOwnPropertyDescriptor(HeaderDemo.prototype, 'ping');
+Object.defineProperty(HeaderDemo.prototype, 'ping', get('/ping')(HeaderDemo.prototype, 'ping', descriptor));
 
+const router = HttpHandler.instance().headers({ 'X-Verify': 'endpoints' }).router();
 const evidence = { steps: [] };
 
 async function main() {
-  const result = await EndpointRouter.handle(
-    mockEvent({
-      httpMethod: 'GET',
-      path: '/v1/ping',
-      resource: '/v1/ping',
-      requestContext: { requestId: 'verify-headers-1', authorizer: null },
-    }),
+  let result = await router.handle(
+    mockEvent({ httpMethod: 'GET', resource: '/ping', path: '/ping', body: null }),
     mockContext()
   );
-
-  const body = typeof result.body === 'string' ? JSON.parse(result.body) : result.body;
-  const entry = { step: 'default-headers', statusCode: result.statusCode, body, headers: result.headers || {} };
+  let entry = {
+    step: 'default-headers',
+    statusCode: result.statusCode,
+    body: parseBody(result.body),
+    headers: result.headers || {},
+  };
   evidence.steps.push(entry);
+  if (entry.statusCode !== 200 || entry.body.pong !== true || entry.headers['X-Verify'] !== 'endpoints') {
+    throw new Error(`default-headers failed: ${JSON.stringify(entry)}`);
+  }
 
-  if (entry.statusCode !== 200 || entry.body.pong !== true) {
-    throw new Error(`body failed: ${JSON.stringify(entry)}`);
-  }
-  if (entry.headers.Server !== 'endpoints-verify' || entry.headers['X-Powered-By'] !== 'mu-ts-endpoints') {
-    throw new Error(`default headers missing: ${JSON.stringify(entry.headers)}`);
-  }
-  if (entry.headers['X-Custom'] !== '1') {
-    throw new Error(`custom header missing: ${JSON.stringify(entry.headers)}`);
+  result = await router.handle(
+    mockEvent({ httpMethod: 'GET', resource: '/nope', path: '/nope', body: null }),
+    mockContext()
+  );
+  entry = {
+    step: 'default-headers-501',
+    statusCode: result.statusCode,
+    body: parseBody(result.body),
+    headers: result.headers || {},
+  };
+  evidence.steps.push(entry);
+  if (entry.statusCode !== 501 || entry.headers['X-Verify'] !== 'endpoints') {
+    throw new Error(`default-headers-501 failed: ${JSON.stringify(entry)}`);
   }
 
   evidence.ok = true;

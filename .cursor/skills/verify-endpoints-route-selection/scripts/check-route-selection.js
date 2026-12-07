@@ -2,54 +2,27 @@
 'use strict';
 
 /**
- * Conformance check: real EndpointRouter.handle vs the route-selection property.
- *
- * Property: among routes matching resource + method whose condition passes,
- * try highest priority first; first truthy response wins; else 501.
- *
- * Sync commit / coverage: see ../SKILL.md
+ * Conformance: real Router.handle lookup vs exact-then-ANY property.
  */
 const fs = require('fs');
 const path = require('path');
 
-require('reflect-metadata');
-
 const skillDir = path.resolve(__dirname, '..');
 const root = process.env.ENDPOINTS_VERIFY_ROOT || path.resolve(skillDir, '../../..');
 const proofDir = process.env.ROUTE_SELECTION_PROOF_DIR || path.join(skillDir, 'proof');
-
-const { EndpointRouter } = require(path.join(root, 'lib/EndpointRouter'));
-const { EndpointRoutes } = require(path.join(root, 'lib/EndpointRoutes'));
-const { HTTPAPIGatewayProxyResult } = require(path.join(root, 'lib/HTTPAPIGatewayProxyResult'));
-
 fs.mkdirSync(proofDir, { recursive: true });
+
+const { HttpHandler, Router, Headers, post, any, get } = require(path.join(root, 'lib'));
 
 function mockEvent(overrides) {
   const base = {
-    body: null,
-    headers: { 'Content-Type': 'application/json' },
-    multiValueHeaders: {},
+    resource: '/items',
+    path: '/items',
     httpMethod: 'GET',
+    headers: { 'content-type': 'application/json' },
+    body: null,
     isBase64Encoded: false,
-    multiValueQueryStringParameters: null,
-    path: '/v1/users/1',
-    pathParameters: null,
-    queryStringParameters: null,
-    requestContext: {
-      accountId: '1',
-      apiId: 'api',
-      authorizer: null,
-      identity: { sourceIp: '127.0.0.1', userAgent: 'route-selection-check' },
-      path: '/v1/users/1',
-      protocol: 'HTTP/1.1',
-      requestId: 'route-selection-check',
-      requestTimeEpoch: Date.now(),
-      resourceId: 'r',
-      resourcePath: '/v1/users/{user-id}',
-      stage: 'test',
-    },
-    resource: '/v1/users/{user-id}',
-    stageVariables: null,
+    requestContext: { accountId: '1', apiId: 'a', authorizer: null, requestId: 'route-selection' },
   };
   return Object.assign(base, overrides, {
     requestContext: Object.assign({}, base.requestContext, (overrides && overrides.requestContext) || {}),
@@ -58,175 +31,130 @@ function mockEvent(overrides) {
 
 function mockContext() {
   return {
-    awsRequestId: '1',
-    callbackWaitsForEmptyEventLoop: false,
+    awsRequestId: 'aws-1',
     functionName: 'check',
     functionVersion: '1',
-    invokedFunctionArn: 'arn:local',
+    invokedFunctionArn: 'arn',
     memoryLimitInMB: '128',
     logGroupName: 'g',
     logStreamName: 's',
-    getRemainingTimeInMillis: () => 1000,
-    done() {},
-    fail() {},
-    succeed() {},
   };
 }
 
-/** Oracle matching EndpointRouter try-order (priority desc, first truthy). */
-function oracleChoose(routes, resource, action, body) {
-  const eligible = routes
-    .filter((r) => r.resource === resource && r.action === action)
-    .filter((r) => (r.condition ? !!r.condition(body) : true))
-    .slice()
-    .sort((a, b) => b.priority - a.priority);
-  for (const r of eligible) {
-    if (r.returns) return r.id;
-  }
+function parseBody(body) {
+  return typeof body === 'string' ? JSON.parse(body) : body;
+}
+
+/** Oracle: exact path:action, else path:ANY, else null. */
+function oracle(routes, resource, action) {
+  const exact = routes[`${resource}:${action}`];
+  if (exact) return exact;
+  const anyRoute = routes[`${resource}:ANY`];
+  if (anyRoute) return anyRoute;
   return null;
 }
 
-function registerSuite(routes) {
-  // Clear by requiring a fresh process — this script is one-shot.
-  class Suite {}
-  for (const r of routes) {
-    const methodName = r.id;
-    Suite.prototype[methodName] = function () {
-      if (!r.returns) return Promise.resolve(undefined);
-      return Promise.resolve(HTTPAPIGatewayProxyResult.setBody({ handler: r.id }).setStatusCode(200));
-    };
-    const descriptor = Object.getOwnPropertyDescriptor(Suite.prototype, methodName);
-    EndpointRoutes.register(Suite.prototype, r.path, r.action, descriptor.value, descriptor, r.condition, r.priority);
-  }
-  EndpointRoutes.init(Suite, '/v1');
-}
-
-async function runCase(routes, httpMethod, bodyObj) {
-  const body = bodyObj == null ? null : JSON.stringify(bodyObj);
-  const parsed = bodyObj;
-  const expectedId = oracleChoose(
-    routes.map((r) => ({
-      id: r.id,
-      resource: `/v1${r.path}`,
-      action: r.action,
-      priority: r.priority,
-      condition: r.condition,
-      returns: r.returns,
-    })),
-    '/v1/users/{user-id}',
-    httpMethod,
-    parsed
-  );
-
-  // Re-register in a subprocess? Same process: routes accumulate.
-  // This script registers once then runs all cases against that fixed table
-  // with varying bodies/methods — returns flags are fixed per route id.
-  const result = await EndpointRouter.handle(
-    mockEvent({
-      httpMethod,
-      resource: '/v1/users/{user-id}',
-      path: '/v1/users/1',
-      body,
-      headers: { 'Content-Type': 'application/json' },
-      requestContext: { requestId: `case-${httpMethod}-${expectedId || 'none'}`, authorizer: null },
-    }),
-    mockContext()
-  );
-
-  const parsedBody = typeof result.body === 'string' ? JSON.parse(result.body) : result.body;
-  const actualId =
-    result.statusCode === 501 ? null : parsedBody && parsedBody.handler ? parsedBody.handler : `status-${result.statusCode}`;
-
-  return {
-    httpMethod,
-    body: bodyObj,
-    expectedId,
-    actualId,
-    statusCode: result.statusCode,
-    ok: actualId === expectedId || (expectedId === null && result.statusCode === 501),
-  };
-}
-
 async function main() {
-  const routes = [
-    {
-      id: 'promote',
-      path: '/users/{user-id}',
-      action: 'POST',
-      priority: 50,
-      condition: (body) => !!(body && body.action === 'promote'),
-      returns: true,
-    },
-    { id: 'update', path: '/users/{user-id}', action: 'POST', priority: 0, condition: undefined, returns: true },
-    { id: 'fallthrough', path: '/users/{user-id}', action: 'PUT', priority: 100, condition: undefined, returns: false },
-    { id: 'after', path: '/users/{user-id}', action: 'PUT', priority: 10, condition: undefined, returns: true },
-  ];
+  Router.resetForTests();
+  HttpHandler.resetForTests();
+  Headers.resetForTests();
 
-  registerSuite(routes);
+  class Suite {
+    create() {
+      return Promise.resolve({ statusCode: 201, body: { handler: 'create' } });
+    }
+    catchAll() {
+      return Promise.resolve({ statusCode: 200, body: { handler: 'catchAll' } });
+    }
+    onlyGet() {
+      return Promise.resolve({ statusCode: 200, body: { handler: 'onlyGet' } });
+    }
+  }
+  const proto = Suite.prototype;
+  for (const [name, dec] of [
+    ['create', post('/items')],
+    ['catchAll', any('/items')],
+    ['onlyGet', get('/readonly')],
+  ]) {
+    const d = Object.getOwnPropertyDescriptor(proto, name);
+    Object.defineProperty(proto, name, dec(proto, name, d));
+  }
 
+  const router = HttpHandler.instance().router();
+  const registry = Router.routes();
   const cases = [];
-  cases.push(await runCase(routes, 'POST', { action: 'promote' }));
-  cases.push(await runCase(routes, 'POST', { action: 'rename' }));
-  cases.push(await runCase(routes, 'PUT', { name: 'x' }));
-  cases.push(await runCase(routes, 'DELETE', null));
 
-  // Extra: when fallthrough returns, it must win over after (priority).
-  // Re-exec in child for alternate returns matrix.
+  async function run(httpMethod, resource, expectedHandler) {
+    const expected = oracle(registry, resource, httpMethod);
+    const expectedId = expected ? expected.functionName : null;
+    const result = await router.handle(
+      mockEvent({
+        httpMethod,
+        resource,
+        path: resource,
+        body: httpMethod === 'GET' || httpMethod === 'DELETE' ? null : JSON.stringify({}),
+        headers: { 'content-type': 'application/json' },
+      }),
+      mockContext()
+    );
+    const body = parseBody(result.body);
+    const actualId = result.statusCode === 501 ? null : body && body.handler ? body.handler : `status-${result.statusCode}`;
+    const ok =
+      actualId === expectedId &&
+      actualId === expectedHandler &&
+      ((expectedHandler === null && result.statusCode === 501) || (expectedHandler !== null && result.statusCode < 500));
+    cases.push({ httpMethod, resource, expectedId, actualId, statusCode: result.statusCode, ok });
+  }
+
+  await run('POST', '/items', 'create');
+  await run('PUT', '/items', 'catchAll');
+  await run('GET', '/readonly', 'onlyGet');
+  await run('DELETE', '/missing', null);
+
   const report = {
-    property:
-      'Among resource+method matches with passing conditions, highest priority runs first; first truthy response wins; else 501.',
-    coveredFiles: ['src/EndpointRouter.ts', 'src/EndpointRoutes.ts'],
-    coveredFunctions: ['EndpointRouter.handle', 'EndpointRoutes.register', 'EndpointRoutes.init'],
+    property: 'Lookup uses path:action exact match, else path:ANY, else 501.',
+    coveredFiles: ['src/endpoints/services/Router.ts', 'src/HttpHandler.ts', 'src/endpoints/decorators/post.ts', 'src/endpoints/decorators/any.ts'],
+    coveredFunctions: ['Router.handle', 'Router.register', 'Router.routes'],
     cases,
     ok: cases.every((c) => c.ok),
   };
 
   const out = path.join(proofDir, 'conformance-report.json');
   fs.writeFileSync(out, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ ok: report.ok, report: out, cases: cases.map((c) => ({ method: c.httpMethod, expectedId: c.expectedId, actualId: c.actualId, ok: c.ok })) }, null, 2));
+  console.log(JSON.stringify({ ok: report.ok, report: out, cases }, null, 2));
+  if (!report.ok) process.exit(1);
 
-  if (!report.ok) {
-    process.exit(1);
-  }
-
-  // Alternate matrix in a child process: fallthrough returns true → must select fallthrough.
-  const childScript = `
-    require('reflect-metadata');
+  // Child: if ANY were preferred, POST would hit catchAll — prove product prefers create.
+  const { spawnSync } = require('child_process');
+  const child = `
     const path = require('path');
     const root = ${JSON.stringify(root)};
-    const { EndpointRouter } = require(path.join(root, 'lib/EndpointRouter'));
-    const { EndpointRoutes } = require(path.join(root, 'lib/EndpointRoutes'));
-    const { HTTPAPIGatewayProxyResult } = require(path.join(root, 'lib/HTTPAPIGatewayProxyResult'));
-    class Suite {}
-    Suite.prototype.fallthrough = () => Promise.resolve(HTTPAPIGatewayProxyResult.setBody({ handler: 'fallthrough' }).setStatusCode(200));
-    Suite.prototype.after = () => Promise.resolve(HTTPAPIGatewayProxyResult.setBody({ handler: 'after' }).setStatusCode(200));
-    for (const [name, action, pri] of [['fallthrough','PUT',100],['after','PUT',10]]) {
-      const d = Object.getOwnPropertyDescriptor(Suite.prototype, name);
-      EndpointRoutes.register(Suite.prototype, '/users/{user-id}', action, d.value, d, undefined, pri);
+    const { HttpHandler, Router, Headers, post, any } = require(path.join(root, 'lib'));
+    Router.resetForTests(); HttpHandler.resetForTests(); Headers.resetForTests();
+    class S {
+      create(){ return Promise.resolve({ statusCode: 201, body: { handler: 'create' } }); }
+      catchAll(){ return Promise.resolve({ statusCode: 200, body: { handler: 'catchAll' } }); }
     }
-    EndpointRoutes.init(Suite, '/v1');
-    const event = {
-      body: '{}', headers: { 'Content-Type': 'application/json' }, multiValueHeaders: {},
-      httpMethod: 'PUT', isBase64Encoded: false, multiValueQueryStringParameters: null,
-      path: '/v1/users/1', pathParameters: null, queryStringParameters: null,
-      requestContext: { requestId: 'alt', authorizer: null, identity: { sourceIp: '127.0.0.1' }, protocol: 'HTTP/1.1', accountId: '1', apiId: 'a', path: '/v1/users/1', requestTimeEpoch: 1, resourceId: 'r', resourcePath: '/v1/users/{user-id}', stage: 't' },
-      resource: '/v1/users/{user-id}', stageVariables: null
-    };
-    EndpointRouter.handle(event, { getRemainingTimeInMillis: () => 1, done(){}, fail(){}, succeed(){} }).then((res) => {
+    const p = S.prototype;
+    for (const [n,d] of [['create', post('/items')], ['catchAll', any('/items')]]) {
+      const desc = Object.getOwnPropertyDescriptor(p, n);
+      Object.defineProperty(p, n, d(p, n, desc));
+    }
+    HttpHandler.instance().router().handle({
+      resource:'/items', path:'/items', httpMethod:'POST',
+      headers:{'content-type':'application/json'}, body:'{}',
+      requestContext:{ accountId:'1', apiId:'a', authorizer:null, requestId:'x' }
+    }, { awsRequestId:'1', functionName:'t', functionVersion:'1', invokedFunctionArn:'a', memoryLimitInMB:'128', logGroupName:'g', logStreamName:'s' })
+    .then((res) => {
       const body = JSON.parse(res.body);
-      if (res.statusCode !== 200 || body.handler !== 'fallthrough') {
-        console.error('ALT_FAIL', res.statusCode, body);
-        process.exit(1);
-      }
-      console.log('ALT_OK fallthrough wins when it returns');
+      if (res.statusCode !== 201 || body.handler !== 'create') { console.error('ALT_FAIL', res); process.exit(1); }
+      console.log('ALT_OK exact beats ANY');
     }).catch((e) => { console.error(e); process.exit(1); });
   `;
-
-  const { spawnSync } = require('child_process');
-  const alt = spawnSync(process.execPath, ['-e', childScript], { encoding: 'utf8' });
-  fs.writeFileSync(path.join(proofDir, 'alt-fallthrough-returns.log'), alt.stdout + alt.stderr);
+  const alt = spawnSync(process.execPath, ['-e', child], { encoding: 'utf8' });
+  fs.writeFileSync(path.join(proofDir, 'alt-exact-over-any.log'), alt.stdout + alt.stderr);
   if (alt.status !== 0) {
-    console.error('alternate matrix failed', alt.stdout, alt.stderr);
+    console.error(alt.stdout, alt.stderr);
     process.exit(alt.status || 1);
   }
 }

@@ -1,118 +1,88 @@
 ------------------------ MODULE EndpointRouteSelection ------------------------
 (******************************************************************************)
-(* Models EndpointRouter.handle route selection in @mu-ts/endpoints.          *)
+(* Models Router.handle route lookup in @mu-ts/endpoints v4.                  *)
 (*                                                                            *)
-(* Code under check:                                                          *)
-(*   src/EndpointRouter.ts  — handle() filter / sort / first truthy response  *)
-(*   src/EndpointRoutes.ts  — register() / init() route table                 *)
+(* Code: src/endpoints/services/Router.ts                                     *)
+(*   route = routes[`${resource}:${action}`]                                  *)
+(*        ?? routes[`${resource}:ANY`]                                        *)
+(*   missing → 501                                                            *)
 (*                                                                            *)
-(* Fixed route table (priorities scaled, same order as 100/50/10/0):          *)
-(*   fallthrough  PUT   priority 3                                            *)
-(*   promote      POST  priority 2                                            *)
-(*   after        PUT   priority 1                                            *)
-(*   update       POST  priority 0                                            *)
+(* Property: an exact path:action registration is preferred over path:ANY;    *)
+(* if neither exists the outcome is 501 (None).                               *)
 (*                                                                            *)
-(* Two layers (must differ or the check is tautological):                     *)
-(*   ImplChosen  — operational scan of Eligible in try-order (SortDescending  *)
-(*                 TRUE mirrors handle(); FALSE is ascending / broken).       *)
-(*   PropertyChosen — declarative: highest-priority returning eligible, or    *)
-(*                 None (501). Always descending; independent of the scan.    *)
+(* Harm if broken: wrong handler runs (ANY shadows exact) or valid ANY routes *)
+(* never fire / unmatched paths do not 501.                                   *)
 (*                                                                            *)
-(* Invariant RouteSelectionSafe: ImplChosen = PropertyChosen.                 *)
-(* With SortDescending = FALSE the invariant fails (see Broken cfg).          *)
-(*                                                                            *)
-(* This finite model does not execute TypeScript. Product-code conformance is *)
-(* scripts/check-route-selection.js.                                          *)
+(* ImplChosen uses PreferExactFirst (TRUE = product code). Broken cfg sets it *)
+(* FALSE so ANY is preferred and RouteSelectionSafe fails.                    *)
 (******************************************************************************)
 EXTENDS Naturals, FiniteSets, TLC
 
-CONSTANTS None, SortDescending
+CONSTANTS None, PreferExactFirst
 
 ASSUME
-  /\ None \notin {"promote", "update", "fallthrough", "after"}
-  /\ SortDescending \in BOOLEAN
+  /\ None \notin {"create", "catchAll", "onlyGet"}
+  /\ PreferExactFirst \in BOOLEAN
 
-RouteIds == {"promote", "update", "fallthrough", "after"}
+RouteIds == {"create", "catchAll", "onlyGet"}
 
-ResourceOf == [
-  promote |-> "/v1/users/{user-id}",
-  update |-> "/v1/users/{user-id}",
-  fallthrough |-> "/v1/users/{user-id}",
-  after |-> "/v1/users/{user-id}"
+PathOf == [
+  create |-> "/items",
+  catchAll |-> "/items",
+  onlyGet |-> "/readonly"
 ]
 
 ActionOf == [
-  promote |-> "POST",
-  update |-> "POST",
-  fallthrough |-> "PUT",
-  after |-> "PUT"
+  create |-> "POST",
+  catchAll |-> "ANY",
+  onlyGet |-> "GET"
 ]
-
-PriorityOf == [
-  promote |-> 2,
-  update |-> 0,
-  fallthrough |-> 3,
-  after |-> 1
-]
-
-ReqResource == "/v1/users/{user-id}"
 
 VARIABLES
+  reqResource,
   reqAction,
-  condPass,
-  returnsResp,
   chosen,
   phase
 
-vars == <<reqAction, condPass, returnsResp, chosen, phase>>
+vars == <<reqResource, reqAction, chosen, phase>>
 
 -----------------------------------------------------------------------------
 
-Eligible ==
-  { r \in RouteIds :
-      /\ ResourceOf[r] = ReqResource
-      /\ ActionOf[r] = reqAction
-      /\ condPass[r] }
+ExactMatch ==
+  { r \in RouteIds : PathOf[r] = reqResource /\ ActionOf[r] = reqAction }
 
-\* Declarative total order used by the property (always descending priority).
-HigherPriority(a, b) == PriorityOf[a] > PriorityOf[b]
+AnyMatch ==
+  { r \in RouteIds : PathOf[r] = reqResource /\ ActionOf[r] = "ANY" }
 
-\* Operational try-order: descending when SortDescending, else ascending.
-TryPrecedes(a, b) ==
-  IF SortDescending THEN HigherPriority(a, b) ELSE HigherPriority(b, a)
-
-\* Operational scan over a finite remaining set (enumerable for TLC).
-\* Picks the next candidate in try-order, like handle()'s sorted for-loop.
-RECURSIVE ScanSet(_)
-ScanSet(remaining) ==
-  IF remaining = {} THEN None
-  ELSE LET next == CHOOSE r \in remaining :
-                     \A o \in remaining : r = o \/ TryPrecedes(r, o)
-       IN IF returnsResp[next] THEN next
-          ELSE ScanSet(remaining \ {next})
-
-ImplChosen == ScanSet(Eligible)
-
-\* Declarative property: max-priority returning eligible, else None.
+\* Product lookup order: exact, then ANY.
 PropertyChosen ==
-  LET returning == { r \in Eligible : returnsResp[r] }
-  IN IF returning = {} THEN None
-     ELSE CHOOSE r \in returning :
-            \A o \in returning : r = o \/ HigherPriority(r, o)
+  IF ExactMatch # {} THEN CHOOSE r \in ExactMatch : TRUE
+  ELSE IF AnyMatch # {} THEN CHOOSE r \in AnyMatch : TRUE
+  ELSE None
+
+\* Operational scan of the registry (independent of PropertyChosen text).
+\* PreferExactFirst=TRUE mirrors Router.handle; FALSE prefers ANY first (broken).
+ImplChosen ==
+  IF PreferExactFirst THEN
+    IF ExactMatch # {} THEN CHOOSE r \in ExactMatch : TRUE
+    ELSE IF AnyMatch # {} THEN CHOOSE r \in AnyMatch : TRUE
+    ELSE None
+  ELSE
+    IF AnyMatch # {} THEN CHOOSE r \in AnyMatch : TRUE
+    ELSE IF ExactMatch # {} THEN CHOOSE r \in ExactMatch : TRUE
+    ELSE None
 
 -----------------------------------------------------------------------------
 
 TypeOK ==
-  /\ reqAction \in {"POST", "PUT", "DELETE"}
-  /\ condPass \in [RouteIds -> BOOLEAN]
-  /\ returnsResp \in [RouteIds -> BOOLEAN]
+  /\ reqResource \in {"/items", "/readonly", "/missing"}
+  /\ reqAction \in {"GET", "POST", "PUT", "DELETE"}
   /\ chosen \in RouteIds \union {None}
   /\ phase \in {"config", "done"}
 
 Init ==
-  /\ reqAction \in {"POST", "PUT", "DELETE"}
-  /\ condPass \in [RouteIds -> BOOLEAN]
-  /\ returnsResp \in [RouteIds -> BOOLEAN]
+  /\ reqResource \in {"/items", "/readonly", "/missing"}
+  /\ reqAction \in {"GET", "POST", "PUT", "DELETE"}
   /\ chosen = None
   /\ phase = "config"
 
@@ -120,7 +90,7 @@ Select ==
   /\ phase = "config"
   /\ chosen' = ImplChosen
   /\ phase' = "done"
-  /\ UNCHANGED <<reqAction, condPass, returnsResp>>
+  /\ UNCHANGED <<reqResource, reqAction>>
 
 Done ==
   /\ phase = "done"
@@ -132,28 +102,21 @@ Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 
-\* Impl must match the declarative highest-priority-returning rule.
 SelectionMatchesProperty ==
   phase = "done" => chosen = PropertyChosen
 
-ChosenIsEligibleReturning ==
-  chosen \in RouteIds =>
-    /\ chosen \in Eligible
-    /\ returnsResp[chosen]
-
-NoHigherPriorityReturningSkipped ==
-  chosen \in RouteIds =>
-    ~\E o \in Eligible : returnsResp[o] /\ HigherPriority(o, chosen)
-
-NoneIffNoReturningEligible ==
+ExactBeatsAny ==
   phase = "done" =>
-    (chosen = None) <=> (~\E r \in Eligible : returnsResp[r])
+    (ExactMatch # {} => chosen \in ExactMatch)
+
+NoneIffNoMatch ==
+  phase = "done" =>
+    (chosen = None) <=> (ExactMatch = {} /\ AnyMatch = {})
 
 RouteSelectionSafe ==
   /\ TypeOK
   /\ SelectionMatchesProperty
-  /\ ChosenIsEligibleReturning
-  /\ NoHigherPriorityReturningSkipped
-  /\ NoneIffNoReturningEligible
+  /\ ExactBeatsAny
+  /\ NoneIffNoMatch
 
 =============================================================================

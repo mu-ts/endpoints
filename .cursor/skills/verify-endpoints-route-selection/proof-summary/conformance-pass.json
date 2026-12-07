@@ -1,33 +1,43 @@
 {
   "ok": true,
-  "property": "Among resource+method matches with passing conditions, highest priority runs first; first truthy response wins; else 501.",
+  "property": "Lookup uses path:action exact match, else path:ANY, else 501.",
   "coveredFiles": [
-    "src/EndpointRouter.ts",
-    "src/EndpointRoutes.ts"
+    "src/endpoints/services/Router.ts",
+    "src/HttpHandler.ts",
+    "src/endpoints/decorators/post.ts",
+    "src/endpoints/decorators/any.ts"
   ],
   "cases": [
     {
-      "method": "POST",
-      "expectedId": "promote",
-      "actualId": "promote",
+      "httpMethod": "POST",
+      "resource": "/items",
+      "expectedId": "create",
+      "actualId": "create",
+      "statusCode": 201,
       "ok": true
     },
     {
-      "method": "POST",
-      "expectedId": "update",
-      "actualId": "update",
+      "httpMethod": "PUT",
+      "resource": "/items",
+      "expectedId": "catchAll",
+      "actualId": "catchAll",
+      "statusCode": 200,
       "ok": true
     },
     {
-      "method": "PUT",
-      "expectedId": "after",
-      "actualId": "after",
+      "httpMethod": "GET",
+      "resource": "/readonly",
+      "expectedId": "onlyGet",
+      "actualId": "onlyGet",
+      "statusCode": 200,
       "ok": true
     },
     {
-      "method": "DELETE",
+      "httpMethod": "DELETE",
+      "resource": "/missing",
       "expectedId": null,
       "actualId": null,
+      "statusCode": 501,
       "ok": true
     }
   ]

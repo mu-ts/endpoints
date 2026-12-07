@@ -1,5 +1,5 @@
 /** Plain-English labels for /statechart charts of EndpointRouteSelection. */
-export const title = 'EndpointRouter route selection';
+export const title = 'Router path:action lookup';
 
 export const colors = {
   Config: 'blue',
@@ -8,8 +8,8 @@ export const colors = {
 };
 
 export function state(v) {
-  if (v.phase === 'config') return 'Configuring request flags';
-  if (v.chosen === 'None' || v.chosen == null) return '501 no returning handler';
+  if (v.phase === 'config') return 'Configuring request';
+  if (v.chosen === 'None' || v.chosen == null) return '501 no route';
   return `Selected ${v.chosen}`;
 }
 
@@ -20,7 +20,7 @@ export function group(v) {
 }
 
 export function step(action) {
-  if (action === 'Select') return 'handle() selects a route';
+  if (action === 'Select') return 'handle() looks up a route';
   if (action === 'Done') return 'idle after selection';
   return null;
 }

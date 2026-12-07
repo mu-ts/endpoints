@@ -1,15 +1,15 @@
 # Default headers
 
-Default headers apply to every response that adds headers after `EndpointRouter.setDefaultHeaders`, including custom headers merged onto that baseline.
+Default headers apply to every response the Router returns, including library-generated 501/500/400 paths, via `HttpHandler.headers` / `Headers.default`.
 
 ## Sub-features
 
-- `headers-default` copies configured defaults onto the response when the first header is added.
-- `headers-custom` keeps handler-added headers alongside defaults.
+- `headers-default` copies configured defaults onto a successful handler response.
+- `headers-on-501` keeps defaults on unmatched routes.
 
 ## How to get to it (user POV)
 
-- Call `EndpointRouter.setDefaultHeaders({ ... })` during Lambda cold start, then return responses that call `addHeader` / `addHeaders` (as `@endpoint` and `@cors` do).
+- Call `HttpHandler.instance().headers({ ... }).router()` during cold start before exporting `handle`.
 
 ## Driving it with control-endpoints
 
@@ -17,10 +17,10 @@ Preconditions:
 
 - `control-endpoints doctor` is OK.
 
-- **Defaults present.** Run `control-endpoints drive default-headers`. Step `default-headers` has status `200`, body `pong: true`, headers `Server=endpoints-verify`, `X-Powered-By=mu-ts-endpoints`, and `X-Custom=1`.
+- **Defaults present.** Run `control-endpoints drive default-headers`. Step `default-headers` has status `200` and header `X-Verify` equal to `endpoints`. Step `default-headers-501` has status `501` and the same header.
 - **Proof.** Read `artifacts/default-headers/<run-id>/default-headers.json`.
 
 ## Gotchas
 
-- Defaults attach only when `addHeader`/`addHeaders` runs on the result. A bare result object with no header mutation may omit them.
-- This drive registers the handler without the `@endpoint` wrapper, so it does not assert `X-REQUEST-ID` (that header is added by the decorator wrapper). Treat `X-REQUEST-ID` as uncovered here.
+- Response headers override defaults; serializer may set `Content-Type`.
+- Do not set `Server` or `X-Powered-By` in production defaults (information disclosure).

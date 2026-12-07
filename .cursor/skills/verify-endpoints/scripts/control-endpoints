@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# control-endpoints — launch, doctor, drive, and clean verification runs for @mu-ts/endpoints.
+# control-endpoints — launch, doctor, drive, and clean verification runs for @mu-ts/endpoints v4.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
@@ -11,11 +11,11 @@ SCRATCH="$SCRATCH_ROOT/$RUN_ID"
 STATE_FILE="$SCRATCH/state.env"
 
 usage() {
-  cat <<'EOF'
+  cat <<'USAGE'
 Usage: control-endpoints <command> [args]
 
 Commands:
-  launch                 Install deps (legacy peer deps) and build lib/
+  launch                 Install deps and build lib/
   doctor                 Read-only check that this checkout is worth driving
   drive <feature-id>     Run one mapped feature in an isolated Node process
   cleanup                Remove scratch state for this RUN_ID (keeps artifacts)
@@ -25,7 +25,7 @@ Environment:
   ENDPOINTS_VERIFY_RUN_ID      Sticky run id (default: utc timestamp + pid)
   ENDPOINTS_VERIFY_ARTIFACTS   Evidence root (default: skill artifacts/)
   ENDPOINTS_VERIFY_SCRATCH     Scratch root (default: /tmp/endpoints-verify)
-EOF
+USAGE
 }
 
 ensure_scratch() {
@@ -50,14 +50,14 @@ cmd_launch() {
   ensure_scratch
   cd "$ROOT"
   if [[ ! -d node_modules ]]; then
-    npm ci --legacy-peer-deps
+    npm ci
   elif [[ ! -e node_modules/@mu-ts/logger ]]; then
-    npm ci --legacy-peer-deps
+    npm ci
   fi
   npm run build
-  node -e "require('./lib/index.js'); console.log('launch-ok')" | tee "$SCRATCH/launch.log"
+  node -e "const m=require('./lib'); if(!m.HttpHandler||!m.Router||!m.get||!m.post) process.exit(2); console.log('launch-ok')" | tee "$SCRATCH/launch.log"
   echo "LAUNCH_OK=1" >>"$STATE_FILE"
-  echo "launch ready: lib/ built; require('./lib/index.js') succeeded"
+  echo "launch ready: lib/ built; HttpHandler/Router/get/post require succeeded"
 }
 
 cmd_doctor() {
@@ -78,6 +78,13 @@ cmd_doctor() {
     ok=0
   else
     doctor_line "doctor.node=$(node -v)"
+    local major
+    major="$(node -p "process.versions.node.split('.')[0]")"
+    if [[ "$major" -lt 24 ]]; then
+      doctor_line "doctor.node_engines=warn (package engines prefer ^24 || >=26; current major=$major)"
+    else
+      doctor_line "doctor.node_engines=ok"
+    fi
   fi
   if [[ ! -d node_modules ]]; then
     doctor_line "doctor.node_modules=missing"
@@ -91,20 +98,20 @@ cmd_doctor() {
   else
     doctor_line "doctor.lib=present"
   fi
-  if [[ -f lib/EndpointRouter.js ]]; then
-    doctor_line "doctor.endpoint_router=present"
+  if [[ -f lib/HttpHandler.js && -f lib/endpoints/services/Router.js ]]; then
+    doctor_line "doctor.http_handler=present"
+    doctor_line "doctor.router=present"
   else
-    doctor_line "doctor.endpoint_router=missing"
+    doctor_line "doctor.http_handler_or_router=missing"
     ok=0
   fi
-  if node -e "const m=require('./lib/index.js'); if(!m.EndpointRouter||!m.endpoint||!m.endpoints) process.exit(2);" 2>/dev/null; then
+  if node -e "const m=require('./lib'); if(!m.HttpHandler||!m.Router||!m.get||!m.post||!m.any) process.exit(2);" 2>/dev/null; then
     doctor_line "doctor.require=ok"
   else
     doctor_line "doctor.require=fail"
     ok=0
   fi
-  # Isolation warning: routes live in a process-global singleton.
-  doctor_line "doctor.isolation=process-global EndpointRoutes; drive spawns a fresh Node process per feature"
+  doctor_line "doctor.isolation=Router/HttpHandler/Headers resetForTests available; drive still uses a fresh Node process per feature"
 
   if [[ "$ok" -ne 1 ]]; then
     echo "doctor: FAIL" >&2
@@ -138,7 +145,6 @@ cmd_drive() {
   export ENDPOINTS_VERIFY_RUN_ID="$RUN_ID"
   export ENDPOINTS_VERIFY_ROOT="$ROOT"
 
-  # Fresh Node process: EndpointRoutes is a module singleton with no public reset.
   set +e
   node "$harness" >"$feature_artifacts/stdout.log" 2>"$feature_artifacts/stderr.log"
   local code=$?
@@ -158,7 +164,6 @@ cmd_drive() {
 }
 
 cmd_cleanup() {
-  # Never delete ARTIFACTS_DIR. Only scratch for this RUN_ID.
   if [[ -d "$SCRATCH" ]]; then
     rm -rf "$SCRATCH"
     echo "removed scratch $SCRATCH"

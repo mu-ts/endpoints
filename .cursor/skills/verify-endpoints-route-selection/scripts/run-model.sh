@@ -68,7 +68,7 @@ run_tlc() {
   else
     # Negative control: only accept a real RouteSelectionSafe violation.
     if [[ "$ec" -eq 0 ]]; then
-      echo "TLC $label expected FAIL (ascending sort), got PASS (log $log)" >&2
+      echo "TLC $label expected FAIL (PreferExactFirst=FALSE), got PASS (log $log)" >&2
       exit 1
     fi
     if ! grep -F -q "$INVARIANT_VIOLATION_MARK" "$log"; then
@@ -92,4 +92,4 @@ fi
 
 run_tlc "$CFG_OK" "pass" 0
 run_tlc "$CFG_BROKEN" "broken" 1
-echo "Model check complete: correct cfg passes; ascending-sort cfg violates RouteSelectionSafe."
+echo "Model check complete: correct cfg passes; PreferExactFirst=FALSE cfg violates RouteSelectionSafe."

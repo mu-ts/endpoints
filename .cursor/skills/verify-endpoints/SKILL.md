@@ -1,12 +1,14 @@
 ---
 name: verify-endpoints
-description: "Drive @mu-ts/endpoints as a library user: build the package, register routes, call EndpointRouter.handle with API Gateway events, and capture response evidence. Use for /verify-endpoints or when proving routing, redaction, body parsing, or default headers still behave."
+description: "Drive @mu-ts/endpoints v4 as a library user: build the package, register @get/@post/@any routes, call HttpHandler.router().handle with API Gateway events, and capture response evidence. Use for /verify-endpoints or when proving routing, JSON bodies, validation 400s, or default headers."
 disable-model-invocation: true
 ---
 
-# Verify endpoints
+# Verify endpoints (v4)
 
-`@mu-ts/endpoints` is a TypeScript library for API Gateway REST routing. There is no long-running server. Verification builds `lib/`, registers handlers the way `@endpoint` / `@endpoints` do, and drives `EndpointRouter.handle` with API Gateway-shaped events in a **fresh Node process per drive** (route state is a process-global singleton with no public reset).
+`@mu-ts/endpoints` 4.x is a TypeScript library for API Gateway REST/HTTP routing via `HttpHandler` + `Router`. There is no long-running server. Verification builds `lib/`, registers handlers with `@get` / `@post` / `@any` (or the same decorator functions from JS), and drives `HttpHandler.instance().router().handle(event, context)`.
+
+Prefer a **fresh Node process per drive**. `Router.resetForTests()` / `HttpHandler.resetForTests()` / `Headers.resetForTests()` exist for in-process isolation; the control CLI still spawns a new process so prior registration cannot leak across features.
 
 ## Launch
 
@@ -18,20 +20,13 @@ From the repo root:
 
 What this does:
 
-1. `npm ci --legacy-peer-deps` when `node_modules` is missing (peer conflict between `typescript@4` and `tslint-eslint-rules`).
-2. `npm run build` (`tsc -p .` → `lib/`).
-3. `require('./lib/index.js')` smoke check.
+1. `npm ci` when `node_modules` is missing (v4 lockfile; engines prefer Node `^24 || >=26`).
+2. `npm run build` (`tsc -p tsconfig.build.json` → `lib/`).
+3. `require('./lib')` smoke check for `HttpHandler`, `Router`, `get`, `post`.
 
-Ready means `lib/EndpointRouter.js` exists and that require succeeds. There is no listen port and no seed database.
+Ready means `lib/HttpHandler.js` and `lib/endpoints/services/Router.js` exist and that require succeeds.
 
-Optional sticky run id:
-
-```sh
-export ENDPOINTS_VERIFY_RUN_ID=local-1
-.cursor/skills/verify-endpoints/scripts/control-endpoints launch
-```
-
-Scratch lives under `/tmp/endpoints-verify/$ENDPOINTS_VERIFY_RUN_ID` (override with `ENDPOINTS_VERIFY_SCRATCH`).
+Optional sticky run id: `export ENDPOINTS_VERIFY_RUN_ID=local-1`.
 
 ## Doctor
 
@@ -39,9 +34,7 @@ Scratch lives under `/tmp/endpoints-verify/$ENDPOINTS_VERIFY_RUN_ID` (override w
 .cursor/skills/verify-endpoints/scripts/control-endpoints doctor
 ```
 
-Pass only when Node is on `PATH`, `node_modules` and `lib/EndpointRouter.js` exist, and `require('./lib/index.js')` exports `EndpointRouter`, `endpoint`, and `endpoints`. Doctor is read-only.
-
-Refuse to drive a shared process that already imported the library for another purpose; route registration accumulates in `EndpointRoutes` for the life of the process.
+Pass only when Node is on `PATH`, `node_modules` and `lib/` exports exist, and `require('./lib')` exposes `HttpHandler`, `Router`, `get`, and `post`. Doctor is read-only. Warn (do not fail) if `process.version` is outside the package `engines.node` range.
 
 ## Drive
 
@@ -49,33 +42,20 @@ Refuse to drive a shared process that already imported the library for another p
 .cursor/skills/verify-endpoints/scripts/control-endpoints drive <feature-id>
 ```
 
-Feature ids and recipes live in `features/`. Each drive spawns `node harness/drive-<feature-id>.js` with a clean module cache so prior routes cannot leak.
+Feature ids live in `features/`. Each drive runs `node harness/drive-<feature-id>.js` in a clean process.
 
-Harness pattern (already implemented for mapped features):
+Harness pattern:
 
-1. `EndpointRoutes.register(...)` then `EndpointRoutes.init(Class, pathPrefix)` — same registry path `@endpoint` / `@endpoints` use.
-2. `EndpointRouter.handle(mockApiGatewayEvent, mockContext)`.
-3. Assert status code, parsed JSON body, and headers.
-4. Write evidence JSON under the artifacts directory.
-
-Do not call internal setters that skip `handle` when the feature map says the user path is `EndpointRouter.handle`. Mocks are limited to the AWS Lambda event/context boundary the library already assumes.
+1. Reset registries (`Router` / `HttpHandler` / `Headers`).
+2. Register routes with `get` / `post` / `any` decorator functions.
+3. `HttpHandler.instance().headers(...).router().handle(event, context)`.
+4. Assert status / parsed body / headers; write evidence JSON under artifacts.
 
 ## Evidence
 
-Default root: `.cursor/skills/verify-endpoints/artifacts/<feature-id>/<run-id>/`.
+Default root: `.cursor/skills/verify-endpoints/artifacts/<feature-id>/<run-id>/` (override with `ENDPOINTS_VERIFY_ARTIFACTS`).
 
-Override with `ENDPOINTS_VERIFY_ARTIFACTS`.
-
-Each successful drive leaves at least:
-
-- `stdout.log` / `stderr.log` / `meta.txt` (exit code, feature, paths)
-- `<feature>.json` with step name, statusCode, body, headers
-
-Proof standards:
-
-- Exercise `EndpointRouter.handle` (or the documented user entry for that feature), not a private reimplementation of filtering.
-- Capture the action (method, resource, body) and the resulting status/body/headers.
-- Side effects to verify: registered route list snapshot when relevant; redacted fields absent or present per authorizer; `rawBody` preserved beside parsed `body`.
+Proof standards: exercise `router.handle` (user Lambda entry), capture request shape and resulting status/body/headers, and verify side effects (route registry keys when relevant; validation errors without echoing secrets).
 
 ## Cleanup
 
@@ -83,18 +63,18 @@ Proof standards:
 .cursor/skills/verify-endpoints/scripts/control-endpoints cleanup
 ```
 
-Removes only `/tmp/endpoints-verify/$RUN_ID` (or your scratch override). **Never deletes** `artifacts/`. There is no server process to kill; do not `pkill` Node by name.
+Removes only scratch under `/tmp/endpoints-verify/$RUN_ID`. Never deletes `artifacts/`. Do not `pkill` Node by name.
 
 ## Helpers
 
 | Helper | Invocation |
 |--------|------------|
 | Control CLI | `.cursor/skills/verify-endpoints/scripts/control-endpoints <launch\|doctor\|drive\|cleanup\|env>` |
-| Feature harnesses | Invoked only via `drive`; files under `harness/drive-*.js` |
-| Mock event helper | `harness/helpers/mock-event.js` (used by harnesses) |
+| Feature harnesses | Via `drive`; files under `harness/drive-*.js` |
+| Mock event helper | `harness/helpers/mock-event.js` |
 
-Make the control script executable if needed: `chmod +x .cursor/skills/verify-endpoints/scripts/control-endpoints`.
+`chmod +x` the control script if needed.
 
 ## Feature map
 
-Read `features/README.md`, then the feature file for the journey you are proving. Map maintenance: `/maintain-verification-skill`.
+Read `features/README.md`, then the feature file for the journey you are proving. Maintenance: `/maintain-verification-skill`.

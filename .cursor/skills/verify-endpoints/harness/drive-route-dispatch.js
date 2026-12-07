@@ -1,21 +1,11 @@
 'use strict';
 
-/**
- * User-facing feature: route dispatch with priority, conditions, and 501 fallback.
- *
- * Handlers are wrapped the same way @endpoint wraps them (then addHeader / catch → 501)
- * before EndpointRoutes.register + init, then driven through EndpointRouter.handle.
- */
 const fs = require('fs');
 const path = require('path');
 
-require('reflect-metadata');
-
 const root = process.env.ENDPOINTS_VERIFY_ROOT || path.resolve(__dirname, '../../../..');
-const { EndpointRouter } = require(path.join(root, 'lib/EndpointRouter'));
-const { EndpointRoutes } = require(path.join(root, 'lib/EndpointRoutes'));
-const { HTTPAPIGatewayProxyResult } = require(path.join(root, 'lib/HTTPAPIGatewayProxyResult'));
-const { mockEvent, mockContext } = require('./helpers/mock-event');
+const { HttpHandler, Router, Headers, get, post, any } = require(path.join(root, 'lib'));
+const { mockEvent, mockContext, parseBody } = require('./helpers/mock-event');
 
 const artifactsDir = process.env.ENDPOINTS_VERIFY_ARTIFACTS_DIR;
 if (!artifactsDir) {
@@ -24,95 +14,44 @@ if (!artifactsDir) {
 }
 fs.mkdirSync(artifactsDir, { recursive: true });
 
-const calls = [];
-
-/**
- * Mirrors src/decorators/endpoint.ts: after the handler promise settles, call
- * addHeader on the response; on throw/reject return 501.
- */
-function wrapLikeEndpoint(targetMethod) {
-  return function () {
-    const event = arguments[0];
-    return targetMethod
-      .apply(this, arguments)
-      .then((response) => {
-        response.addHeader('X-REQUEST-ID', event.requestContext.requestId);
-        return response;
-      })
-      .catch((error) => {
-        return HTTPAPIGatewayProxyResult.setBody({ message: error.message })
-          .setStatusCode(501)
-          .addHeader('X-REQUEST-ID', event.requestContext.requestId);
-      });
-  };
-}
+Router.resetForTests();
+HttpHandler.resetForTests();
+Headers.resetForTests();
 
 class RouteDemo {
-  promote(event) {
-    calls.push('promote');
-    return Promise.resolve(
-      HTTPAPIGatewayProxyResult.setBody({ handler: 'promote', action: event.body && event.body.action }).setStatusCode(200)
-    );
+  create(request) {
+    return Promise.resolve({ statusCode: 201, body: { handler: 'create', got: request.body } });
   }
 
-  update(event) {
-    calls.push('update');
-    return Promise.resolve(
-      HTTPAPIGatewayProxyResult.setBody({ handler: 'update', action: event.body && event.body.action }).setStatusCode(200)
-    );
+  catchAll(request) {
+    return Promise.resolve({ statusCode: 200, body: { handler: 'catchAll', action: request.action } });
   }
 
-  /**
-   * Returns undefined. Under @endpoint this throws inside .then (addHeader on
-   * undefined) and becomes 501 — handle() does not try the next route.
-   */
-  fallthroughUndef() {
-    calls.push('fallthroughUndef');
-    return Promise.resolve(undefined);
-  }
-
-  afterFallthrough() {
-    calls.push('afterFallthrough');
-    return Promise.resolve(HTTPAPIGatewayProxyResult.setBody({ handler: 'afterFallthrough' }).setStatusCode(200));
+  onlyGet() {
+    return Promise.resolve({ statusCode: 200, body: { handler: 'onlyGet' } });
   }
 }
 
 const proto = RouteDemo.prototype;
-
-function registerWrapped(methodName, resourcePath, action, condition, priority) {
-  const original = Object.getOwnPropertyDescriptor(proto, methodName);
-  const wrapped = {
-    value: wrapLikeEndpoint(original.value),
-    writable: true,
-    enumerable: false,
-    configurable: true,
-  };
-  EndpointRoutes.register(proto, resourcePath, action, wrapped.value, wrapped, condition, priority);
+function decorate(methodName, decoratorFn) {
+  const descriptor = Object.getOwnPropertyDescriptor(proto, methodName);
+  const wrapped = decoratorFn(proto, methodName, descriptor);
+  Object.defineProperty(proto, methodName, wrapped);
 }
 
-registerWrapped('promote', '/users/{user-id}', 'POST', (body) => !!(body && body.action === 'promote'), 50);
-registerWrapped('update', '/users/{user-id}', 'POST', undefined, 0);
-registerWrapped('fallthroughUndef', '/users/{user-id}', 'PUT', undefined, 100);
-registerWrapped('afterFallthrough', '/users/{user-id}', 'PUT', undefined, 10);
+decorate('create', post('/items'));
+decorate('catchAll', any('/items'));
+decorate('onlyGet', get('/readonly'));
 
-EndpointRoutes.init(RouteDemo, '/v1');
-
+const router = HttpHandler.instance().router();
 const context = mockContext();
-const evidence = {
-  steps: [],
-  routes: EndpointRoutes.getRoutes().map((r) => ({
-    resource: r.resource,
-    action: r.action,
-    priority: r.priority,
-    hasCondition: !!r.condition,
-  })),
-};
+const evidence = { steps: [], routes: Object.keys(Router.routes()).sort() };
 
 function record(step, result) {
   const entry = {
     step,
     statusCode: result.statusCode,
-    body: typeof result.body === 'string' ? JSON.parse(result.body) : result.body,
+    body: parseBody(result.body),
     headers: result.headers || {},
   };
   evidence.steps.push(entry);
@@ -120,79 +59,57 @@ function record(step, result) {
 }
 
 async function main() {
-  // Promote condition wins over default POST at higher priority.
-  calls.length = 0;
-  let result = await EndpointRouter.handle(
+  let result = await router.handle(
     mockEvent({
       httpMethod: 'POST',
-      path: '/v1/users/42',
-      resource: '/v1/users/{user-id}',
-      body: JSON.stringify({ action: 'promote', name: 'Ada' }),
-      headers: { 'Content-Type': 'application/json' },
-      requestContext: { requestId: 'verify-promote-1', authorizer: null },
+      resource: '/items',
+      path: '/items',
+      body: JSON.stringify({ n: 1 }),
+      headers: { 'content-type': 'application/json' },
     }),
     context
   );
-  let entry = record('promote-condition', result);
-  if (entry.statusCode !== 200 || entry.body.handler !== 'promote' || calls[0] !== 'promote') {
-    throw new Error(`promote-condition failed: ${JSON.stringify({ entry, calls })}`);
-  }
-  if (entry.headers['X-REQUEST-ID'] !== 'verify-promote-1') {
-    throw new Error(`promote-condition missing X-REQUEST-ID: ${JSON.stringify(entry.headers)}`);
+  let entry = record('exact-post', result);
+  if (entry.statusCode !== 201 || entry.body.handler !== 'create') {
+    throw new Error(`exact-post failed: ${JSON.stringify(entry)}`);
   }
 
-  // Without promote action, default POST handler runs.
-  calls.length = 0;
-  result = await EndpointRouter.handle(
-    mockEvent({
-      httpMethod: 'POST',
-      path: '/v1/users/42',
-      resource: '/v1/users/{user-id}',
-      body: JSON.stringify({ action: 'rename', name: 'Ada' }),
-      headers: { 'Content-Type': 'application/json' },
-      requestContext: { requestId: 'verify-update-1', authorizer: null },
-    }),
-    context
-  );
-  entry = record('default-post', result);
-  if (entry.statusCode !== 200 || entry.body.handler !== 'update' || calls[0] !== 'update') {
-    throw new Error(`default-post failed: ${JSON.stringify({ entry, calls })}`);
-  }
-
-  // @endpoint path: undefined response → wrapper 501; lower-priority handler is NOT tried.
-  calls.length = 0;
-  result = await EndpointRouter.handle(
+  result = await router.handle(
     mockEvent({
       httpMethod: 'PUT',
-      path: '/v1/users/42',
-      resource: '/v1/users/{user-id}',
-      body: JSON.stringify({ name: 'Ada' }),
-      headers: { 'Content-Type': 'application/json' },
-      requestContext: { requestId: 'verify-undef-501-1', authorizer: null },
+      resource: '/items',
+      path: '/items',
+      body: JSON.stringify({ n: 2 }),
+      headers: { 'content-type': 'application/json' },
     }),
     context
   );
-  entry = record('endpoint-undefined-501', result);
-  if (entry.statusCode !== 501 || calls.join(',') !== 'fallthroughUndef') {
-    throw new Error(`endpoint-undefined-501 failed: ${JSON.stringify({ entry, calls })}`);
-  }
-  if (calls.includes('afterFallthrough')) {
-    throw new Error(`endpoint-undefined-501 must not invoke afterFallthrough: ${calls}`);
+  entry = record('any-fallback', result);
+  if (entry.statusCode !== 200 || entry.body.handler !== 'catchAll' || entry.body.action !== 'PUT') {
+    throw new Error(`any-fallback failed: ${JSON.stringify(entry)}`);
   }
 
-  // Unimplemented resource/action → 501 from handle() itself.
-  result = await EndpointRouter.handle(
+  result = await router.handle(
     mockEvent({
-      httpMethod: 'DELETE',
-      path: '/v1/users/42',
-      resource: '/v1/users/{user-id}',
-      body: null,
-      requestContext: { requestId: 'verify-501-1', authorizer: null },
+      httpMethod: 'POST',
+      resource: '/items',
+      path: '/items',
+      body: JSON.stringify({ n: 3 }),
+      headers: { 'content-type': 'application/json' },
     }),
+    context
+  );
+  entry = record('exact-over-any', result);
+  if (entry.statusCode !== 201 || entry.body.handler !== 'create') {
+    throw new Error(`exact-over-any failed: ${JSON.stringify(entry)}`);
+  }
+
+  result = await router.handle(
+    mockEvent({ httpMethod: 'GET', resource: '/missing', path: '/missing', body: null }),
     context
   );
   entry = record('unimplemented-501', result);
-  if (entry.statusCode !== 501 || !String(entry.body.message || '').includes('not implemented')) {
+  if (entry.statusCode !== 501) {
     throw new Error(`unimplemented-501 failed: ${JSON.stringify(entry)}`);
   }
 
