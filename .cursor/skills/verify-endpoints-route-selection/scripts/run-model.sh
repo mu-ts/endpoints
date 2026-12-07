@@ -41,12 +41,15 @@ run_tlc() {
   local log="$PROOF_DIR/tlc-${label}-$(date -u +%Y%m%dT%H%M%SZ).log"
   echo "Running TLC ($label) with $cfg"
   set +e
+  # Capture stdout+stderr. This TLC build writes invariant errors to stdout;
+  # other builds may use stderr — merge both so the negative control is reliable.
   (
     cd "$MODEL_DIR"
     "$JAVA_BIN" -XX:+UseParallelGC -cp "$TLA2TOOLS" tlc2.TLC -config "$(basename "$cfg")" -workers auto -deadlock EndpointRouteSelection
-  ) | tee "$log"
-  local ec=${PIPESTATUS[0]}
+  ) >"$log" 2>&1
+  local ec=$?
   set -e
+  cat "$log"
 
   if [[ "$expect_fail" -eq 0 ]]; then
     if [[ "$ec" -ne 0 ]]; then
