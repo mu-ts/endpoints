@@ -1,0 +1,34 @@
+{
+  "ok": true,
+  "property": "Among resource+method matches with passing conditions, highest priority runs first; first truthy response wins; else 501.",
+  "coveredFiles": [
+    "src/EndpointRouter.ts",
+    "src/EndpointRoutes.ts"
+  ],
+  "cases": [
+    {
+      "method": "POST",
+      "expectedId": "promote",
+      "actualId": "promote",
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "expectedId": "update",
+      "actualId": "update",
+      "ok": true
+    },
+    {
+      "method": "PUT",
+      "expectedId": "after",
+      "actualId": "after",
+      "ok": true
+    },
+    {
+      "method": "DELETE",
+      "expectedId": null,
+      "actualId": null,
+      "ok": true
+    }
+  ]
+}

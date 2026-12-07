@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# control-endpoints — launch, doctor, drive, and clean verification runs for @mu-ts/endpoints.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ARTIFACTS_DIR="${ENDPOINTS_VERIFY_ARTIFACTS:-$SKILL_DIR/artifacts}"
+RUN_ID="${ENDPOINTS_VERIFY_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+SCRATCH_ROOT="${ENDPOINTS_VERIFY_SCRATCH:-/tmp/endpoints-verify}"
+SCRATCH="$SCRATCH_ROOT/$RUN_ID"
+STATE_FILE="$SCRATCH/state.env"
+
+usage() {
+  cat <<'EOF'
+Usage: control-endpoints <command> [args]
+
+Commands:
+  launch                 Install deps (legacy peer deps) and build lib/
+  doctor                 Read-only check that this checkout is worth driving
+  drive <feature-id>     Run one mapped feature in an isolated Node process
+  cleanup                Remove scratch state for this RUN_ID (keeps artifacts)
+  env                    Print resolved paths and RUN_ID
+
+Environment:
+  ENDPOINTS_VERIFY_RUN_ID      Sticky run id (default: utc timestamp + pid)
+  ENDPOINTS_VERIFY_ARTIFACTS   Evidence root (default: skill artifacts/)
+  ENDPOINTS_VERIFY_SCRATCH     Scratch root (default: /tmp/endpoints-verify)
+EOF
+}
+
+ensure_scratch() {
+  mkdir -p "$SCRATCH" "$ARTIFACTS_DIR"
+  cat >"$STATE_FILE" <<EOF
+ROOT=$ROOT
+SKILL_DIR=$SKILL_DIR
+ARTIFACTS_DIR=$ARTIFACTS_DIR
+RUN_ID=$RUN_ID
+SCRATCH=$SCRATCH
+EOF
+}
+
+cmd_env() {
+  ensure_scratch
+  cat "$STATE_FILE"
+  echo "NODE=$(command -v node || true)"
+  echo "NPM=$(command -v npm || true)"
+}
+
+cmd_launch() {
+  ensure_scratch
+  cd "$ROOT"
+  if [[ ! -d node_modules ]]; then
+    npm ci --legacy-peer-deps
+  elif [[ ! -e node_modules/@mu-ts/logger ]]; then
+    npm ci --legacy-peer-deps
+  fi
+  npm run build
+  node -e "require('./lib/index.js'); console.log('launch-ok')" | tee "$SCRATCH/launch.log"
+  echo "LAUNCH_OK=1" >>"$STATE_FILE"
+  echo "launch ready: lib/ built; require('./lib/index.js') succeeded"
+}
+
+cmd_doctor() {
+  ensure_scratch
+  cd "$ROOT"
+  local ok=1
+  {
+    echo "doctor.run_id=$RUN_ID"
+    echo "doctor.root=$ROOT"
+    if ! command -v node >/dev/null; then
+      echo "doctor.node=missing"
+      ok=0
+    else
+      echo "doctor.node=$(node -v)"
+    fi
+    if [[ ! -d node_modules ]]; then
+      echo "doctor.node_modules=missing"
+      ok=0
+    else
+      echo "doctor.node_modules=present"
+    fi
+    if [[ ! -f lib/index.js ]]; then
+      echo "doctor.lib=missing (run launch)"
+      ok=0
+    else
+      echo "doctor.lib=present"
+    fi
+    if [[ -f lib/EndpointRouter.js ]]; then
+      echo "doctor.endpoint_router=present"
+    else
+      echo "doctor.endpoint_router=missing"
+      ok=0
+    fi
+    if node -e "const m=require('./lib/index.js'); if(!m.EndpointRouter||!m.endpoint||!m.endpoints) process.exit(2);" 2>/dev/null; then
+      echo "doctor.require=ok"
+    else
+      echo "doctor.require=fail"
+      ok=0
+    fi
+    # Isolation warning: routes live in a process-global singleton.
+    echo "doctor.isolation=process-global EndpointRoutes; drive spawns a fresh Node process per feature"
+  } | tee "$SCRATCH/doctor.log"
+
+  if [[ "$ok" -ne 1 ]]; then
+    echo "doctor: FAIL" >&2
+    exit 1
+  fi
+  echo "doctor: OK"
+}
+
+cmd_drive() {
+  local feature="${1:-}"
+  if [[ -z "$feature" ]]; then
+    echo "drive requires a feature id (see features/README.md)" >&2
+    exit 2
+  fi
+  ensure_scratch
+  cd "$ROOT"
+  if [[ ! -f lib/index.js ]]; then
+    echo "lib/ missing; run launch first" >&2
+    exit 1
+  fi
+
+  local harness="$SKILL_DIR/harness/drive-${feature}.js"
+  if [[ ! -f "$harness" ]]; then
+    echo "No harness for feature '$feature' at $harness" >&2
+    exit 2
+  fi
+
+  local feature_artifacts="$ARTIFACTS_DIR/$feature/$RUN_ID"
+  mkdir -p "$feature_artifacts"
+  export ENDPOINTS_VERIFY_ARTIFACTS_DIR="$feature_artifacts"
+  export ENDPOINTS_VERIFY_RUN_ID="$RUN_ID"
+  export ENDPOINTS_VERIFY_ROOT="$ROOT"
+
+  # Fresh Node process: EndpointRoutes is a module singleton with no public reset.
+  set +e
+  node "$harness" >"$feature_artifacts/stdout.log" 2>"$feature_artifacts/stderr.log"
+  local code=$?
+  set -e
+
+  echo "exit_code=$code" | tee "$feature_artifacts/meta.txt"
+  echo "feature=$feature" >>"$feature_artifacts/meta.txt"
+  echo "run_id=$RUN_ID" >>"$feature_artifacts/meta.txt"
+  echo "harness=$harness" >>"$feature_artifacts/meta.txt"
+  echo "artifacts=$feature_artifacts" >>"$feature_artifacts/meta.txt"
+
+  if [[ "$code" -ne 0 ]]; then
+    echo "drive '$feature' FAILED (exit $code); see $feature_artifacts" >&2
+    exit "$code"
+  fi
+  echo "drive '$feature' OK; evidence at $feature_artifacts"
+}
+
+cmd_cleanup() {
+  # Never delete ARTIFACTS_DIR. Only scratch for this RUN_ID.
+  if [[ -d "$SCRATCH" ]]; then
+    rm -rf "$SCRATCH"
+    echo "removed scratch $SCRATCH"
+  else
+    echo "no scratch at $SCRATCH"
+  fi
+  echo "artifacts retained under $ARTIFACTS_DIR"
+}
+
+main() {
+  local cmd="${1:-}"
+  shift || true
+  case "$cmd" in
+    launch) cmd_launch "$@" ;;
+    doctor) cmd_doctor "$@" ;;
+    drive) cmd_drive "$@" ;;
+    cleanup) cmd_cleanup "$@" ;;
+    env) cmd_env "$@" ;;
+    -h|--help|help|"") usage ;;
+    *)
+      echo "Unknown command: $cmd" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+}
+
+main "$@"

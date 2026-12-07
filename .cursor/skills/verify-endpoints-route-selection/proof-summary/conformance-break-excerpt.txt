@@ -1,0 +1,34 @@
+Scratch change: reversed priority sort in EndpointRouter.handle.
+POST {action:promote} expected promote@50, actual update@0 (ascending try-order).
+Checker exit code 1. After restore, checker exit code 0.
+
+{
+  "ok": false,
+  "report": "/agent/repos/endpoints/.cursor/skills/verify-endpoints-route-selection/proof/conformance-report.json",
+  "cases": [
+    {
+      "method": "POST",
+      "expectedId": "promote",
+      "actualId": "update",
+      "ok": false
+    },
+    {
+      "method": "POST",
+      "expectedId": "update",
+      "actualId": "update",
+      "ok": true
+    },
+    {
+      "method": "PUT",
+      "expectedId": "after",
+      "actualId": "after",
+      "ok": true
+    },
+    {
+      "method": "DELETE",
+      "expectedId": null,
+      "actualId": null,
+      "ok": true
+    }
+  ]
+}
