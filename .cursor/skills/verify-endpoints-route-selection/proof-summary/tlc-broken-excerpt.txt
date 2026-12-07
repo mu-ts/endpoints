@@ -1,0 +1,9 @@
+PreferExactFirst=FALSE must violate RouteSelectionSafe (ANY before exact).
+
+Finished computing initial states: 12 distinct states generated at 2026-12-07 23:19:52.
+Error: Invariant RouteSelectionSafe is violated.
+Error: The behavior up to this point is:
+/\ chosen = None
+/\ chosen = "catchAll"
+35 states generated, 24 distinct states found, 0 states left on queue.
+Finished in 00s at (2026-12-07 23:19:52)
