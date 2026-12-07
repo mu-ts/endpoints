@@ -105,6 +105,56 @@ describe('Router', () => {
     expect(response.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
   });
 
+  it('returns 400 for malformed JSON bodies and 500 for invalid deserialize schemas', async () => {
+    class BadSchema {
+      @post('/bad-schema', undefined, { type: 'not-a-jtd-schema' })
+      public create(_request: HttpRequest<unknown>): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 201, body: { ok: true } });
+      }
+    }
+    expect(BadSchema.name).toBe('BadSchema');
+
+    const badJson = await router().handle({ ...v2Post({}), body: '{not-json' }, context);
+    expect(badJson.statusCode).toBe(400);
+    expect(parseBody(badJson.body)).toEqual({ message: 'Malformed request body.' });
+
+    const schemaFault = await router().handle({
+      ...fixture('v2.post'),
+      rawPath: '/bad-schema',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'ok' }),
+    }, context);
+    expect(schemaFault.statusCode).toBe(500);
+    expect(parseBody(schemaFault.body)).toEqual({
+      message: 'Validation schema for this route is invalid. Check your schema using a JSON schema validator.',
+    });
+  });
+
+  it('aligns Content-Type with the Accept-chosen serializer even when the handler set another type', async () => {
+    class Typed {
+      @get('/typed')
+      public typed(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          headers: { 'Content-Type': 'application/json' },
+          body: { name: 'widget' },
+        });
+      }
+    }
+    expect(Typed.name).toBe('Typed');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/typed',
+      path: '/typed',
+      headers: { accept: 'application/x-www-form-urlencoded' },
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('name=widget');
+    expect(response.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
+  });
+
   it('returns 501 with default headers when no route matches', async () => {
     Headers.default({ 'X-Frame-Options': 'DENY' });
 

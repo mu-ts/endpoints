@@ -67,6 +67,8 @@ export class Router {
       try {
         if (requestSerializer?.request) request.body = requestSerializer.request(request.body, route.deserialize);
       } catch (error) {
+        // Invalid route deserialize schemas are a server misconfiguration (500 via failure()), not a client 400.
+        if (error instanceof Error && error.message.includes('schema is invalid')) throw error;
         logger.warn('Unable to deserialize request body.', error);
         return { body: { message: 'Malformed request body.' }, statusCode: 400 };
       }
@@ -101,9 +103,8 @@ export class Router {
       if (responseSerializer?.response) {
         const serialized: Buffer = responseSerializer.response(response.body, schema);
         const isBase64: boolean = responseSerializer.isBase64?.() ?? false;
-        if (Headers.find(response.headers, 'content-type') === undefined) {
-          response.headers = { ...response.headers, 'Content-Type': responseSerializer.contentType() || 'application/json' };
-        }
+        // Always match Content-Type to the serializer that encoded the body (Accept may differ from a handler header).
+        response.headers = { ...response.headers, 'Content-Type': responseSerializer.contentType() || 'application/json' };
         response.body = serialized.toString(isBase64 ? 'base64' : 'utf-8');
         response.isBase64Encoded = isBase64;
       }
