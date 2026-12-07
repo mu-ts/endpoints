@@ -101,10 +101,37 @@ export class Router {
        * @see https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-payload-encodings-workflow.html
        */
       if (responseSerializer?.response) {
-        const serialized: Buffer = responseSerializer.response(response.body, schema);
+        const body: string | Buffer | object | undefined = response.body;
+        const serialized: Buffer = responseSerializer.response(body, schema);
         const isBase64: boolean = responseSerializer.isBase64?.() ?? false;
-        // Always match Content-Type to the serializer that encoded the body (Accept may differ from a handler header).
-        response.headers = { ...response.headers, 'Content-Type': responseSerializer.contentType() || 'application/json' };
+        const serializerContentType: string = responseSerializer.contentType() || 'application/json';
+        const existingContentType: string | undefined = Headers.find(response.headers, 'content-type');
+        const passThrough: boolean = !schema && (typeof body === 'string' || Buffer.isBuffer(body));
+        const acceptSelectsSerializer: boolean = (Headers.find(request?.headers, 'accept') ?? '')
+          .split(',')
+          .map((part: string) => part.split(';')[0].trim().toLowerCase())
+          .includes(serializerContentType.toLowerCase());
+
+        /**
+         * Sync Content-Type to the serializer when the body was encoded, Accept chose this type,
+         * or no type was set. Preserve an explicit handler type for raw string/buffer pass-through
+         * (e.g. text/csv) when JSON is only the fallback. Always replace case variants of the
+         * header name so API Gateway does not see duplicate Content-Type keys.
+         */
+        if (
+          existingContentType === undefined
+          || existingContentType.toLowerCase() === serializerContentType.toLowerCase()
+          || !passThrough
+          || acceptSelectsSerializer
+        ) {
+          const headers: Record<string, string> = { ...response.headers };
+          for (const key of Object.keys(headers)) {
+            if (key.toLowerCase() === 'content-type') delete headers[key];
+          }
+          headers['Content-Type'] = serializerContentType;
+          response.headers = headers;
+        }
+
         response.body = serialized.toString(isBase64 ? 'base64' : 'utf-8');
         response.isBase64Encoded = isBase64;
       }

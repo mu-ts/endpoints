@@ -153,6 +153,58 @@ describe('Router', () => {
     expect(response.statusCode).toBe(200);
     expect(response.body).toBe('name=widget');
     expect(response.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
+    expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['Content-Type']);
+  });
+
+  it('replaces a lowercase content-type header instead of duplicating Content-Type', async () => {
+    class Lower {
+      @get('/lower-ct')
+      public lower(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          headers: { 'content-type': 'application/json' },
+          body: { name: 'widget' },
+        });
+      }
+    }
+    expect(Lower.name).toBe('Lower');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/lower-ct',
+      path: '/lower-ct',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(parseBody(response.body)).toEqual({ name: 'widget' });
+    expect(response.headers?.['Content-Type']).toBe('application/json');
+    expect(response.headers?.['content-type']).toBeUndefined();
+    expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['Content-Type']);
+  });
+
+  it('preserves an explicit content type for string pass-through when JSON is only the fallback', async () => {
+    class Csv {
+      @get('/csv')
+      public csv(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/csv' },
+          body: 'name,qty\nwidget,1',
+        });
+      }
+    }
+    expect(Csv.name).toBe('Csv');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/csv',
+      path: '/csv',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('name,qty\nwidget,1');
+    expect(response.headers?.['Content-Type']).toBe('text/csv');
+    expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['Content-Type']);
   });
 
   it('returns 501 with default headers when no route matches', async () => {
