@@ -114,6 +114,39 @@ Use the @cors decorator, which is pretty self-explanatory. If you are using http
 
 Library-generated responses (400 validation, 501 no route, 500 errors, 400/502 malformed events) carry only the default headers. The library never adds `Access-Control-Allow-Origin: *` on its own; put CORS headers in your defaults if browsers must read those errors.
 
+```
+const router = HttpHandler.instance()
+  .headers({
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': '*',
+  })
+  .router();
+```
+
+Match those defaults to your `@cors` settings so schema-400 and router 500/501 responses stay readable from browsers.
+
+# Base64 bodies
+
+When `isBase64Encoded` is true, the library decodes the body during normalize. If your handler decodes the body itself (for example webhook signature checks on the raw bytes), clear the flag after you decode so the library does not decode a second time:
+
+```
+if (event.isBase64Encoded && typeof event.body === 'string') {
+  event.body = Buffer.from(event.body, 'base64').toString('utf8');
+  event.isBase64Encoded = false;
+}
+```
+
+# Request context
+
+`HttpRequest.requestContext` is typed as `Partial<RequestContext> & Record<string, unknown>`. Prefer a string guard before using values that pagination or redirects need:
+
+```
+const domainName = request.requestContext.domainName;
+if (typeof domainName !== 'string' || !domainName) {
+  // fall back or 400
+}
+```
+
 # Headers
 
 Default headers apply to every response the router returns, and response headers override them.

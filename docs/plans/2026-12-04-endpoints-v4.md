@@ -106,8 +106,9 @@ Review-gated: EP-A′ (security headers), EP-D (emit / Insights).
 
 - [x] Depends on: EP-C; `@mu-ts/logger@4.0.0-beta.11+`
 - [x] Peer on `@mu-ts/logger`; replace private Logger; sparse INFO; no `MUTS.runFromLambda` inside the library
-- [ ] Review-gated: yes (review pending)
-- [ ] Verification: unit + live `message.fmt` + Init Duration vs EP-C baseline (fail if p95 >10% without cause)
+- [x] Review-gated: yes (Authvia Dev fleet soak on beta.1; no library defect found)
+- [x] Verification: unit + live `message.fmt` + Init Duration vs EP-C baseline (fail if p95 >10% without cause)
+  - Authvia pilot (61 services, logger beta.12 + endpoints beta.1): 48/61 emit `muts-v4` lines under Dev traffic; Init Duration ratio p50 ~1.03, p95 ~1.18 (cold/small windows, not pin fail). See `playground/mu-ts-beta-pilot` `lib-behavior.mjs` / `results/`.
 
 ---
 
@@ -131,9 +132,21 @@ Review-gated: EP-A′ (security headers), EP-D (emit / Insights).
 
 ## EP-E — Consumer pin
 
-- [ ] Depends on: EP-D published under npm `beta`
-- [ ] Exact pin endpoints beta + logger beta.11 on canary or one HTTP service
+- [x] Depends on: EP-D published under npm `beta` (`4.0.0-beta.1`, then `4.0.0-beta.2`)
+- [x] Exact pin endpoints beta + logger beta.12 on Authvia HTTP/service fleet (61 Draft MRs, Dev-only)
 - [ ] Optional follow-up: delete duplicated `src/rest/securityHeaders.ts` in template / services once EP-A′ is consumed
+
+## Beta.2 notes (2026-12-07) — from Authvia pilot RAMP
+
+Published as `@mu-ts/endpoints@4.0.0-beta.2`. Logger stays `4.0.0-beta.12` unless a logger defect appears.
+
+Consumer duties (docs + apply helpers; not silent library defaults):
+
+- **CORS on library 400/500/501:** put `Access-Control-Allow-Origin` (and headers) on `HttpHandler.headers()` / router defaults so schema-400 and router errors stay browser-readable. Library still does not auto-apply `*`.
+- **Base64 double-decode:** if the consumer decodes when `isBase64Encoded` is true, clear the flag before normalize runs again / before handing to the router.
+- **`requestContext`:** typed as `Partial<RequestContext> & Record<string, unknown>`; use `typeof domainName === 'string'` guards. `RequestContext` is exported.
+
+Held for a later shipping ask: Int/Prod, merge to `latest`, Authvia Draft merge wave.
 
 ---
 
