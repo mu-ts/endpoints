@@ -3,6 +3,8 @@ import { HTTPSerializer } from './interfaces';
 import { HTTPBody } from './model';
 
 const typeRedaction: Map<string, string[]> = new Map();
+// Anonymous classes and mixins all have constructor.name === "", so a shared name would leak fields between them.
+const anonymousTypeRedaction: WeakMap<Function, string[]> = new WeakMap();
 const redactionExceptions: Map<string, string> = new Map();
 const redactionAdjustments: Map<string, {[role: string]: (target: any) => any}> = new Map();
 
@@ -12,11 +14,18 @@ const redactionAdjustments: Map<string, {[role: string]: (target: any) => any}> 
  */
 export function redacted(exceptions?: string, adjustments?: {[role: string]: (target: any) => any}) {
   return (target: any, propertyToRedact: string) => {
-    const name = target.constructor.name.toLowerCase();
+    const constructor: Function = target.constructor;
+    const name: string = constructor.name.toLowerCase();
 
-    const redactedKeys = typeRedaction.get(name) || [];
-    redactedKeys.push(propertyToRedact);
-    typeRedaction.set(name, redactedKeys);
+    if (name) {
+      const redactedKeys: string[] = typeRedaction.get(name) || [];
+      redactedKeys.push(propertyToRedact);
+      typeRedaction.set(name, redactedKeys);
+    } else {
+      const redactedKeys: string[] = anonymousTypeRedaction.get(constructor) || [];
+      redactedKeys.push(propertyToRedact);
+      anonymousTypeRedaction.set(constructor, redactedKeys);
+    }
 
     if (exceptions) redactionExceptions.set(propertyToRedact, exceptions);
     if (adjustments) redactionAdjustments.set(propertyToRedact, adjustments);
@@ -56,14 +65,11 @@ export class JSONRedactingSerializer implements HTTPSerializer {
   }
 
   /**
-   * Names of the class described by `type` and of every class it extends, so
-   * that fields marked @redacted on a superclass are honored for subclasses.
-   * Every prototype in the chain is visited because @redacted registers
-   * against `prototype.constructor.name`.
+   * Constructors for `type` and every class it extends. `@redacted` registers
+   * against `prototype.constructor`, so inherited fields live on this chain.
    */
-  private static getNames(type: unknown): string[] {
-    if (typeof type === 'string') return [type.toLowerCase()];
-    if (type === null || type === undefined) return [];
+  private static constructorsOf(type: unknown): any[] {
+    if (typeof type === 'string' || type === null || type === undefined) return [];
 
     const constructors: any[] = [typeof type === 'function' ? type : (type as any).constructor];
     let prototype: any = typeof type === 'function' ? type.prototype : Object.getPrototypeOf(type);
@@ -71,8 +77,19 @@ export class JSONRedactingSerializer implements HTTPSerializer {
       constructors.push(prototype.constructor);
       prototype = Object.getPrototypeOf(prototype);
     }
-    return constructors
-      .filter((constructor: any) => typeof constructor?.name === 'string')
+    return constructors;
+  }
+
+  /**
+   * Names of the class described by `type` and of every class it extends, so
+   * that fields marked @redacted on a superclass are honored for subclasses.
+   * Empty names are omitted: every anonymous class shares `name === ""` and
+   * those fields are resolved by constructor identity instead.
+   */
+  private static getNames(type: unknown): string[] {
+    if (typeof type === 'string') return [type.toLowerCase()];
+    return JSONRedactingSerializer.constructorsOf(type)
+      .filter((constructor: any) => typeof constructor?.name === 'string' && constructor.name.length > 0)
       .map((constructor: any) => constructor.name.toLowerCase());
   }
 
@@ -80,13 +97,22 @@ export class JSONRedactingSerializer implements HTTPSerializer {
     const types: unknown[] = Array.isArray(type) ? JSONRedactingSerializer.flatDeep(type, Infinity) : [type];
     types.push(toSerialize);
 
-    return types
-      .filter((ty: unknown) => ty !== null && ty !== undefined)
+    const present: unknown[] = types.filter((ty: unknown) => ty !== null && ty !== undefined);
+    const namedKeys: string[] = present
       .map((ty: unknown) => JSONRedactingSerializer.getNames(ty))
       .flat()
       .map((name: string) => typeRedaction.get(name))
       .flat()
       .filter(Boolean);
+    const anonymousKeys: string[] = present
+      .map((ty: unknown) => JSONRedactingSerializer.constructorsOf(ty))
+      .flat()
+      .filter((constructor: any) => typeof constructor === 'function' && constructor.name === '')
+      .map((constructor: Function) => anonymousTypeRedaction.get(constructor))
+      .flat()
+      .filter(Boolean);
+
+    return namedKeys.concat(anonymousKeys);
   }
 
   private redact<T>(toSerialize: HTTPBody, type: string | T | T[], scopes?: string, role?: string): HTTPBody {
