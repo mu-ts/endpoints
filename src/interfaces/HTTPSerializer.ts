@@ -12,7 +12,8 @@ export interface HTTPSerializer {
   /**
    * Called to serialize the HTTPBody of a response into a string. Will
    * take care of redacting attributes marked with @redacted so that
-   * bleeding of sensitive information does not happen.
+   * bleeding of sensitive information does not happen. Redaction must
+   * also apply to every object and array value nested in the body.
    *
    * @param response
    */
