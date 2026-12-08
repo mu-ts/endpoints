@@ -43,7 +43,7 @@ export abstract class EndpointRouter {
    * @param headers to set on every request.
    */
   public static setDefaultHeaders(headers: { [name: string]: boolean | number | string }): void {
-    this.logger.info({ headers }, 'setDefaultHeaders()');
+    this.logger.info({ headerNames: Object.keys(headers || {}) }, 'setDefaultHeaders()');
     HTTPAPIGatewayProxyResult.setDefaultHeaders(headers);
   }
 
@@ -80,15 +80,9 @@ export abstract class EndpointRouter {
       this.logger.trace('handle()', 'event', event);
       this.logger.trace('handle()', ' routes', { data: EndpointRoutes.getRoutes() });
 
-      const { httpMethod, path, queryStringParameters, body, requestContext, headers  } = event;
-      this.logger.info('handle()', 'request path', {
-        httpMethod,
-        path,
-        queryStringParameters,
-        body,
-        requestContext,
-        headers
-      });
+      const { httpMethod, resource } = event;
+      const requestId: string | undefined = event.requestContext && event.requestContext.requestId;
+      this.logger.info('handle()', 'request path', { httpMethod, resource, requestId });
 
       const routeOptions: Array<EndpointRoute> = EndpointRoutes.getRoutes()
         .filter((route: EndpointRoute) => route.resource === event.resource)
@@ -137,11 +131,7 @@ export abstract class EndpointRouter {
       // delete response.type; // TODO: is there a better way to handle removing 'type' from the response, doesn't seem to like it
       const { type, ...returnResponse } = response; // removing 'type' from response being returned
 
-      try {
-        this.logger.info('handle()', 'response after serializing', { ...returnResponse, ...{ body: JSON.parse(returnResponse.body) } });
-      } catch (error) {
-        this.logger.info('handle()', 'response after serializing catch', { returnResponse });
-      }
+      this.logger.info('handle()', 'response after serializing', { statusCode: returnResponse.statusCode, requestId });
 
       return returnResponse as HTTPAPIGatewayProxyResult;
     } catch (error) {
