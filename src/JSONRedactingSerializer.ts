@@ -2,9 +2,16 @@ import 'reflect-metadata';
 import { HTTPSerializer } from './interfaces';
 import { HTTPBody } from './model';
 
-const typeRedaction: Map<string, string[]> = new Map();
-const redactionExceptions: Map<string, string> = new Map();
-const redactionAdjustments: Map<string, {[role: string]: (target: any) => any}> = new Map();
+interface Redaction {
+  exceptions: string[];
+  adjustments?: {[role: string]: (target: any) => any};
+}
+
+/**
+ * Model name -> property name -> every @redacted registration for that pair.
+ * Exceptions and adjustments only ever apply to the model that declared them.
+ */
+const typeRedaction: Map<string, Map<string, Redaction[]>> = new Map();
 
 /**
  * Used to ensure that values in a model are removed from the response
@@ -14,12 +21,14 @@ export function redacted(exceptions?: string, adjustments?: {[role: string]: (ta
   return (target: any, propertyToRedact: string) => {
     const name = target.constructor.name.toLowerCase();
 
-    const redactedKeys = typeRedaction.get(name) || [];
-    redactedKeys.push(propertyToRedact);
-    typeRedaction.set(name, redactedKeys);
-
-    if (exceptions) redactionExceptions.set(propertyToRedact, exceptions);
-    if (adjustments) redactionAdjustments.set(propertyToRedact, adjustments);
+    const properties: Map<string, Redaction[]> = typeRedaction.get(name) || new Map();
+    const redactions: Redaction[] = properties.get(propertyToRedact) || [];
+    redactions.push({
+      exceptions: (exceptions || '').split(' ').filter(Boolean),
+      adjustments,
+    });
+    properties.set(propertyToRedact, redactions);
+    typeRedaction.set(name, properties);
   };
 }
 
@@ -70,24 +79,28 @@ export class JSONRedactingSerializer implements HTTPSerializer {
   private redact<T>(toSerialize: HTTPBody, type: string | T | T[], scopes?: string, role?: string): HTTPBody {
     if (!type || typeof toSerialize === "string") return toSerialize;
 
-    const redactedKeys: string[] = (Array.isArray(type))
-        ? this.flatDeep(type, Infinity).map((ty: T) => typeRedaction.get(JSONRedactingSerializer.getName(ty)))
-        : typeRedaction.get(JSONRedactingSerializer.getName(type));
+    const modelProperties: Map<string, Redaction[]>[] = (Array.isArray(type) ? this.flatDeep(type, Infinity) : [type])
+        .map((ty: T) => typeRedaction.get(JSONRedactingSerializer.getName(ty)))
+        .filter(Boolean);
 
-    const finalRedactedKeys: string[] = redactedKeys.flat().filter(Boolean);
-
-    const scopesArray: string[] = scopes?.split(' ');
+    const scopesArray: string[] = scopes?.split(' ').filter(Boolean) || [];
     return Object.keys(toSerialize).reduce((newObject: HTTPBody, key: string) => {
-      const exceptArray: string[] = redactionExceptions.get(key)?.split(' ');
-      const hasException: boolean = exceptArray?.some(except => scopesArray?.includes(except) || role === except) || false;
-      const shouldInclude: boolean = !finalRedactedKeys?.includes(key) || hasException;
-      if (shouldInclude) {
-        if (redactionAdjustments.get(key)?.[role]) {
-          newObject[key] = redactionAdjustments.get(key)[role](toSerialize[key]);
-        } else {
-          newObject[key] = toSerialize[key];
-        }
+      const redactions: Redaction[] = modelProperties.reduce(
+          (accumulator: Redaction[], properties: Map<string, Redaction[]>) => accumulator.concat(properties.get(key) || []),
+          []);
+
+      if (redactions.length === 0) {
+        newObject[key] = toSerialize[key];
+        return newObject;
       }
+
+      const hasException: boolean = redactions.every((redaction: Redaction) =>
+          redaction.exceptions.some((except: string) => scopesArray.includes(except) || role === except));
+      if (!hasException) return newObject;
+
+      const adjusting: Redaction | undefined = redactions.find((redaction: Redaction) =>
+          !!role && !!redaction.adjustments && Object.prototype.hasOwnProperty.call(redaction.adjustments, role));
+      newObject[key] = adjusting ? adjusting.adjustments[role](toSerialize[key]) : toSerialize[key];
       return newObject;
     }, {});
   }
