@@ -55,26 +55,45 @@ export class JSONRedactingSerializer implements HTTPSerializer {
     return JSON.stringify(toSerialize);
   }
 
-  private static getName(type: unknown) {
-    switch (typeof type) {
-      case 'string':
-        return type.toLowerCase();
-      case 'function':
-        return `${(type as any).name.toLowerCase()}`;
-      case 'object':
-      default:
-        return `${(type as any).constructor.name.toLowerCase()}`;
+  /**
+   * Names of the class described by `type` and of every class it extends, so
+   * that fields marked @redacted on a superclass are honored for subclasses.
+   * Every prototype in the chain is visited because @redacted registers
+   * against `prototype.constructor.name`.
+   */
+  private static getNames(type: unknown): string[] {
+    if (typeof type === 'string') return [type.toLowerCase()];
+    if (type === null || type === undefined) return [];
+
+    const constructors: any[] = [typeof type === 'function' ? type : (type as any).constructor];
+    let prototype: any = typeof type === 'function' ? type.prototype : Object.getPrototypeOf(type);
+    while (prototype !== null && prototype !== undefined) {
+      constructors.push(prototype.constructor);
+      prototype = Object.getPrototypeOf(prototype);
     }
+    return constructors
+      .filter((constructor: any) => typeof constructor?.name === 'string')
+      .map((constructor: any) => constructor.name.toLowerCase());
+  }
+
+  private static getRedactedKeys<T>(toSerialize: HTTPBody, type: string | T | T[]): string[] {
+    const types: unknown[] = Array.isArray(type) ? JSONRedactingSerializer.flatDeep(type, Infinity) : [type];
+    types.push(toSerialize);
+
+    return types
+      .filter((ty: unknown) => ty !== null && ty !== undefined)
+      .map((ty: unknown) => JSONRedactingSerializer.getNames(ty))
+      .flat()
+      .map((name: string) => typeRedaction.get(name))
+      .flat()
+      .filter(Boolean);
   }
 
   private redact<T>(toSerialize: HTTPBody, type: string | T | T[], scopes?: string, role?: string): HTTPBody {
-    if (!type || typeof toSerialize === "string") return toSerialize;
+    if (typeof toSerialize === 'string' || toSerialize === null || toSerialize === undefined) return toSerialize;
 
-    const redactedKeys: string[] = (Array.isArray(type))
-        ? this.flatDeep(type, Infinity).map((ty: T) => typeRedaction.get(JSONRedactingSerializer.getName(ty)))
-        : typeRedaction.get(JSONRedactingSerializer.getName(type));
-
-    const finalRedactedKeys: string[] = redactedKeys.flat().filter(Boolean);
+    const finalRedactedKeys: string[] = JSONRedactingSerializer.getRedactedKeys(toSerialize, type);
+    if (!type && finalRedactedKeys.length === 0) return toSerialize;
 
     const scopesArray: string[] = scopes?.split(' ');
     return Object.keys(toSerialize).reduce((newObject: HTTPBody, key: string) => {
@@ -92,8 +111,8 @@ export class JSONRedactingSerializer implements HTTPSerializer {
     }, {});
   }
 
-  private flatDeep(arr: any, d = 1) {
-    return d > 0 ? arr.reduce((acc: string | any[], val: any) => acc.concat(Array.isArray(val) ? this.flatDeep(val, d - 1) : val), [])
+  private static flatDeep(arr: any, d = 1): any[] {
+    return d > 0 ? arr.reduce((acc: string | any[], val: any) => acc.concat(Array.isArray(val) ? JSONRedactingSerializer.flatDeep(val, d - 1) : val), [])
         : arr.slice();
   };
 }
