@@ -98,9 +98,13 @@ export class JSONRedactingSerializer implements HTTPSerializer {
           redaction.exceptions.some((except: string) => scopesArray.includes(except) || role === except));
       if (!hasException) return newObject;
 
-      const adjusting: Redaction | undefined = redactions.find((redaction: Redaction) =>
-          !!role && !!redaction.adjustments && Object.prototype.hasOwnProperty.call(redaction.adjustments, role));
-      newObject[key] = adjusting ? adjusting.adjustments[role](toSerialize[key]) : toSerialize[key];
+      // Apply every matching role adjustment. The first rewrite must not skip a later mask.
+      newObject[key] = redactions.reduce((current: any, redaction: Redaction) => {
+        if (!role || !redaction.adjustments || !Object.prototype.hasOwnProperty.call(redaction.adjustments, role)) {
+          return current;
+        }
+        return redaction.adjustments[role](current);
+      }, toSerialize[key]);
       return newObject;
     }, {});
   }
