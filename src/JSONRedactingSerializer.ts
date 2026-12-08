@@ -2,24 +2,36 @@ import 'reflect-metadata';
 import { HTTPSerializer } from './interfaces';
 import { HTTPBody } from './model';
 
+type RoleAdjustments = {[role: string]: (target: any) => any};
+
 const typeRedaction: Map<string, string[]> = new Map();
-const redactionExceptions: Map<string, string> = new Map();
-const redactionAdjustments: Map<string, {[role: string]: (target: any) => any}> = new Map();
+const redactionExceptions: Map<string, Map<string, string>> = new Map();
+const redactionAdjustments: Map<string, Map<string, RoleAdjustments>> = new Map();
 
 /**
  * Used to ensure that values in a model are removed from the response
  * when it is being serialized.
+ * Exceptions and adjustments are stored per class so a rule for one model
+ * cannot reveal or rewrite another model's field of the same name.
  */
-export function redacted(exceptions?: string, adjustments?: {[role: string]: (target: any) => any}) {
+export function redacted(exceptions?: string, adjustments?: RoleAdjustments) {
   return (target: any, propertyToRedact: string) => {
-    const name = target.constructor.name.toLowerCase();
+    const name: string = target.constructor.name.toLowerCase();
 
-    const redactedKeys = typeRedaction.get(name) || [];
+    const redactedKeys: string[] = typeRedaction.get(name) || [];
     redactedKeys.push(propertyToRedact);
     typeRedaction.set(name, redactedKeys);
 
-    if (exceptions) redactionExceptions.set(propertyToRedact, exceptions);
-    if (adjustments) redactionAdjustments.set(propertyToRedact, adjustments);
+    if (exceptions) {
+      const exceptionsForType: Map<string, string> = redactionExceptions.get(name) || new Map();
+      exceptionsForType.set(propertyToRedact, exceptions);
+      redactionExceptions.set(name, exceptionsForType);
+    }
+    if (adjustments) {
+      const adjustmentsForType: Map<string, RoleAdjustments> = redactionAdjustments.get(name) || new Map();
+      adjustmentsForType.set(propertyToRedact, adjustments);
+      redactionAdjustments.set(name, adjustmentsForType);
+    }
   };
 }
 
@@ -56,10 +68,7 @@ export class JSONRedactingSerializer implements HTTPSerializer {
   public serializeResponse<T>(responseBody: HTTPBody, type: string | T | T[], scopes?: string, role?: string): string {
     const typeNames: string[] = this.getTypeNames(type);
     const ancestors: Set<unknown> = new Set();
-    const toSerialize: HTTPBody = Array.isArray(responseBody)
-      ? responseBody.map(aObj => this.redact(aObj, typeNames, scopes, role, ancestors))
-      : this.redact(responseBody, typeNames, scopes, role, ancestors);
-    return JSON.stringify(toSerialize);
+    return JSON.stringify(this.redactValue(responseBody, '', typeNames, scopes, role, ancestors, true, []));
   }
 
   private getTypeNames<T>(type: string | T | T[]): string[] {
@@ -92,26 +101,33 @@ export class JSONRedactingSerializer implements HTTPSerializer {
     return names;
   }
 
-  private redact(toSerialize: HTTPBody, typeNames: string[], scopes?: string, role?: string, ancestors: Set<unknown> = new Set()): HTTPBody {
+  private redact(
+    toSerialize: HTTPBody,
+    typeNames: string[],
+    scopes?: string,
+    role?: string,
+    ancestors: Set<unknown> = new Set(),
+    applyCallerRules: boolean = false,
+    localTypeNames: string[] = [],
+  ): HTTPBody {
     if (typeof toSerialize !== 'object' || !toSerialize) return toSerialize;
     if (ancestors.has(toSerialize)) throw new TypeError('Converting circular structure to JSON');
 
-    const finalRedactedKeys: string[] = typeNames
-        .concat(JSONRedactingSerializer.getPrototypeNames(Object.getPrototypeOf(toSerialize)))
-        .reduce((keys: string[], name: string) => keys.concat(typeRedaction.get(name) || []), []);
-
+    const prototypeNames: string[] = JSONRedactingSerializer.getPrototypeNames(Object.getPrototypeOf(toSerialize));
+    const applicableNames: string[] = JSONRedactingSerializer.unique(typeNames.concat(prototypeNames));
     const scopesArray: string[] = scopes?.split(' ');
     ancestors.add(toSerialize);
     try {
       return Object.keys(toSerialize).reduce((newObject: HTTPBody, key: string) => {
-        const exceptArray: string[] = redactionExceptions.get(key)?.split(' ');
-        const hasException: boolean = exceptArray?.some(except => scopesArray?.includes(except) || role === except) || false;
-        const shouldInclude: boolean = !finalRedactedKeys.includes(key) || hasException;
+        const declaredBy: string[] = applicableNames.filter((name: string) => (typeRedaction.get(name) || []).includes(key));
+        const hasException: boolean = declaredBy.length > 0 && declaredBy.every((name: string) => {
+          const exceptArray: string[] = redactionExceptions.get(name)?.get(key)?.split(' ');
+          return exceptArray?.some((except: string) => scopesArray?.includes(except) || role === except) || false;
+        });
+        const shouldInclude: boolean = declaredBy.length === 0 || hasException;
         if (shouldInclude) {
-          const value: unknown = redactionAdjustments.get(key)?.[role]
-            ? redactionAdjustments.get(key)[role](toSerialize[key])
-            : toSerialize[key];
-          newObject[key] = this.redactValue(value, key, typeNames, scopes, role, ancestors);
+          const value: unknown = this.applyAdjustment(toSerialize[key], key, role, prototypeNames, localTypeNames, applyCallerRules ? typeNames : []);
+          newObject[key] = this.redactValue(value, key, typeNames, scopes, role, ancestors, false, []);
         }
         return newObject;
       }, {});
@@ -121,16 +137,48 @@ export class JSONRedactingSerializer implements HTTPSerializer {
   }
 
   /**
+   * Adjustments are functions written for one model's value. They run for that
+   * class (and, at the response root, for the type passed by the caller), not
+   * for every nested value that happens to use the same property name.
+   */
+  private applyAdjustment(
+    value: unknown,
+    key: string,
+    role: string | undefined,
+    prototypeNames: string[],
+    localTypeNames: string[],
+    callerTypeNames: string[],
+  ): unknown {
+    if (!role) return value;
+    const ownerNames: string[] = prototypeNames.length ? prototypeNames : localTypeNames;
+    const names: string[] = JSONRedactingSerializer.unique(ownerNames.concat(callerTypeNames));
+    const owner: string | undefined = names.find((name: string) => !!redactionAdjustments.get(name)?.get(key)?.[role]);
+    if (!owner) return value;
+    return redactionAdjustments.get(owner).get(key)[role](value);
+  }
+
+  /**
    * Produces a value that JSON.stringify can write without exposing redacted
    * names. A toJSON() result is redacted with the names of the object that
    * produced it, since JSON.stringify would otherwise write it unchanged.
    */
-  private redactValue(value: unknown, key: string, typeNames: string[], scopes?: string, role?: string, ancestors: Set<unknown> = new Set()): unknown {
+  private redactValue(
+    value: unknown,
+    key: string,
+    typeNames: string[],
+    scopes?: string,
+    role?: string,
+    ancestors: Set<unknown> = new Set(),
+    applyCallerRules: boolean = false,
+    localTypeNames: string[] = [],
+  ): unknown {
     let toSerialize: any = value;
     let names: string[] = typeNames;
+    let locals: string[] = localTypeNames;
     const valueType: string = typeof value;
     if (value && (valueType === 'object' || valueType === 'function' || valueType === 'bigint') && typeof (value as any).toJSON === 'function') {
-      names = typeNames.concat(JSONRedactingSerializer.getPrototypeNames(Object.getPrototypeOf(value)));
+      locals = JSONRedactingSerializer.getPrototypeNames(Object.getPrototypeOf(value));
+      names = typeNames.concat(locals);
       toSerialize = (value as any).toJSON(key);
     }
 
@@ -141,13 +189,22 @@ export class JSONRedactingSerializer implements HTTPSerializer {
       if (ancestors.has(toSerialize)) throw new TypeError('Converting circular structure to JSON');
       ancestors.add(toSerialize);
       try {
-        return toSerialize.map((element: unknown, index: number) => this.redactValue(element, String(index), names, scopes, role, ancestors));
+        return toSerialize.map((element: unknown, index: number) => this.redactValue(element, String(index), names, scopes, role, ancestors, applyCallerRules, locals));
       } finally {
         ancestors.delete(toSerialize);
       }
     }
 
-    return this.redact(toSerialize, names, scopes, role, ancestors);
+    return this.redact(toSerialize, names, scopes, role, ancestors, applyCallerRules, locals);
+  }
+
+  private static unique(names: string[]): string[] {
+    const seen: Set<string> = new Set();
+    return names.filter((name: string) => {
+      if (seen.has(name)) return false;
+      seen.add(name);
+      return true;
+    });
   }
 
   private flatDeep(arr: any, d = 1): any[] {
