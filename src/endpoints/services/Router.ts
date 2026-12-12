@@ -4,6 +4,7 @@ import { ObjectFactory } from '../../objects/model/ObjectFactory';
 import { HttpSerializer } from '../../serializers/model/HttpSerializer';
 import { SerializerService } from '../../serializers/service/SerializerService';
 import { ValidationService } from '../../validation/service/ValidationService';
+import { HttpEndpointFunction } from '../model/HttpEndpointFunction';
 import { HttpRequest } from '../model/HttpRequest';
 import { HttpResponse } from '../model/HttpResponse';
 import { HttpRoute } from '../model/HttpRoute';
@@ -79,11 +80,12 @@ export class Router {
     }
 
     /**
-     * Resolve by constructor identity (not `.name`), then call the function stored on the route
-     * so a colliding class name cannot select another endpoint's method.
+     * Resolve by constructor identity (not `.name`), then call the method on that instance so
+     * later decorators (`@cors` above `@get`) and factory overrides apply. Identity stays
+     * constructor-keyed; shared `.name` cannot select another class's instance.
      */
-    const instance: unknown = this.objectFactory.resolve(route.clazz);
-    const response: HttpResponse = await route.function.call(instance, request, context);
+    const instance = this.objectFactory.resolve(route.clazz) as Record<string, HttpEndpointFunction>;
+    const response: HttpResponse = await instance[route.functionName](request, context);
     response._valid = true;
     return response;
   }

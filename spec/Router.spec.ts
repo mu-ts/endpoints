@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { cors } from '../src/cors/decorator/cors';
 import { get } from '../src/endpoints/decorators/get';
 import { post } from '../src/endpoints/decorators/post';
 import { HttpRequest } from '../src/endpoints/model/HttpRequest';
@@ -7,6 +8,8 @@ import { HttpResponse } from '../src/endpoints/model/HttpResponse';
 import { Headers } from '../src/endpoints/services/Headers';
 import { Router } from '../src/endpoints/services/Router';
 import { HttpHandler } from '../src/HttpHandler';
+import { Constructable } from '../src/objects/model/Constructable';
+import { ObjectFactory } from '../src/objects/model/ObjectFactory';
 import { context, fixture, parseBody, resetAll, v1Get } from './support';
 
 const schema = {
@@ -215,6 +218,70 @@ describe('Router', () => {
     expect(second.statusCode).toBe(200);
     expect(parseBody(first.body)).toEqual({ who: 'a' });
     expect(parseBody(second.body)).toEqual({ who: 'b' });
+  });
+
+  it('applies @cors when listed above @get and still separates same-named classes', async () => {
+    const register = (path: string, who: string): void => {
+      class Twin {
+        @cors({ allowOrigin: `https://${who}.example` })
+        @get(path)
+        public handle(): Promise<HttpResponse> {
+          return Promise.resolve({ statusCode: 200, body: { who } });
+        }
+      }
+      expect(Twin.name).toBe('Twin');
+    };
+
+    register('/cors-a', 'a');
+    register('/cors-b', 'b');
+
+    const first = await router().handle({
+      ...v1Get(),
+      resource: '/cors-a',
+      path: '/cors-a',
+    }, context);
+    const second = await router().handle({
+      ...v1Get(),
+      resource: '/cors-b',
+      path: '/cors-b',
+    }, context);
+
+    expect(parseBody(first.body)).toEqual({ who: 'a' });
+    expect(parseBody(second.body)).toEqual({ who: 'b' });
+    expect(first.headers?.['Access-Control-Allow-Origin']).toBe('https://a.example');
+    expect(second.headers?.['Access-Control-Allow-Origin']).toBe('https://b.example');
+  });
+
+  it('uses a method override from a custom ObjectFactory instance', async () => {
+    class Base {
+      @get('/factory-override')
+      public handle(): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 200, body: { who: 'base' } });
+      }
+    }
+    expect(Base.name).toBe('Base');
+
+    class Override extends Base {
+      public override handle(): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 200, body: { who: 'override' } });
+      }
+    }
+
+    const factory: ObjectFactory = {
+      resolve<T>(constructable: Constructable<T>): T {
+        if (constructable === Base) return new Override() as unknown as T;
+        return new constructable();
+      },
+    };
+
+    const response = await HttpHandler.instance().objectFactory(factory).router().handle({
+      ...v1Get(),
+      resource: '/factory-override',
+      path: '/factory-override',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(parseBody(response.body)).toEqual({ who: 'override' });
   });
 
   it('applies serialize schema to string bodies when Accept selects form-urlencoded', async () => {
