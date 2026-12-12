@@ -60,8 +60,7 @@
     "ajv-keywords": "^5.1.0"
   },
   "overrides": {
-    "@mu-ts/logger": "4.0.0-beta.14",
-    "uri-js": "npm:toad-uri-js@^5.0.2"
+    "@mu-ts/logger": "4.0.0-beta.14"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
