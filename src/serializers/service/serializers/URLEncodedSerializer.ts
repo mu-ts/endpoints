@@ -29,15 +29,25 @@ export class URLEncodedSerializer implements HttpSerializer {
   }
 
   public response?(body: string | Buffer | object, schema?: object): Buffer {
-    if (typeof body === 'string') return Buffer.from(body, 'utf-8');
-    if (Buffer.isBuffer(body)) return body;
+    if (!schema) {
+      if (typeof body === 'string') return Buffer.from(body, 'utf-8');
+      if (Buffer.isBuffer(body)) return body;
+      return URLEncodedSerializer.encodeObject(body as Record<string, unknown>);
+    }
 
-    const filtered: Record<string, unknown> = schema
-      ? JSON.parse(this.ajv.compileSerializer(schema as SchemaObject)(body)) as Record<string, unknown>
-      : body as Record<string, unknown>;
+    let value: unknown = Buffer.isBuffer(body) ? body.toString('utf-8') : body;
+    if (typeof value === 'string') value = JSON.parse(value) as object;
 
-    return Buffer.from(Object.keys(filtered)
-      .map((key: string) => `${key}=${URLEncodedSerializer.encodeFormValue(filtered[key])}`)
+    const filtered: Record<string, unknown> = JSON.parse(
+      this.ajv.compileSerializer(schema as SchemaObject)(value),
+    ) as Record<string, unknown>;
+
+    return URLEncodedSerializer.encodeObject(filtered);
+  }
+
+  private static encodeObject(body: Record<string, unknown>): Buffer {
+    return Buffer.from(Object.keys(body)
+      .map((key: string) => `${key}=${URLEncodedSerializer.encodeFormValue(body[key])}`)
       .join('&'), 'utf-8');
   }
 

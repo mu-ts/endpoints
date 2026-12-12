@@ -186,6 +186,36 @@ describe('Router', () => {
     expect(response.body).toBe('name=widget');
   });
 
+  it('applies serialize schema to string bodies when Accept selects form-urlencoded', async () => {
+    const serializeSchema = {
+      properties: {
+        name: { type: 'string' },
+      },
+    };
+
+    class FilteredString {
+      @get('/filtered-string', serializeSchema)
+      public filtered(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          body: JSON.stringify({ name: 'widget', secret: 'do-not-emit' }),
+        });
+      }
+    }
+    expect(FilteredString.name).toBe('FilteredString');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/filtered-string',
+      path: '/filtered-string',
+      headers: { accept: 'application/x-www-form-urlencoded' },
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
+    expect(response.body).toBe('name=widget');
+  });
+
   it('replaces a lowercase content-type header instead of duplicating Content-Type', async () => {
     class Lower {
       @get('/lower-ct')
