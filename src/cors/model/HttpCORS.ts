@@ -1,11 +1,13 @@
 /**
- * Provides the ability to define default values that will be returned on all requests.
+ * CORS values for responses from methods decorated with `@cors`. Library-generated error responses
+ * do not get these headers. A field that is not set adds no header.
  * @see https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS#the_http_response_headers
  */
 export interface HttpCORS {
   /**
-     * If not specified then * is used.
-     * Default: *
+     * Value for `Access-Control-Allow-Origin`. When not set, the response has no
+     * `Access-Control-Allow-Origin` header. The library never defaults to `*`.
+     * Browsers reject a credentialed response with `*`, so use one exact origin with `allowCredentials`.
      * @see https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS#access-control-allow-origin
      */
   allowOrigin?: string;
@@ -25,7 +27,9 @@ export interface HttpCORS {
   maxAge?: number;
 
   /**
-     * @see https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS#access-control-max-age
+     * When `true`, sends `Access-Control-Allow-Credentials: true`. Set `allowOrigin` to one exact origin, not `*`.
+     * Browsers reject a credentialed response when `Access-Control-Allow-Origin` is `*`.
+     * @see https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Credentials
      */
   allowCredentials?: boolean;
 
@@ -43,8 +47,7 @@ export interface HttpCORS {
   allowedMethods?: string[];
 
   /**
-     * What headers will be permitted to be read by the browser.
-     * Default: Authorization, Content-Type, Allow
+     * Request headers the browser may send. `*` does not cover `Authorization`, so list it by name.
      * @see https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS#access-control-allow-headers
      */
   allowHeaders?: string[];
@@ -52,7 +55,6 @@ export interface HttpCORS {
   /**
      * The header values that should be returned to the browser in the response.
      * (optional)
-     * Defaults will vary but are good faith efforts to return only necessary and valuable headers.
      * @see https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Vary
      */
   exposeHeaders?: string[];

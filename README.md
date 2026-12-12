@@ -2,6 +2,10 @@
 
 Create a lightweight solution for routing endpoint requests received by a lambda function to different handlers, written in TypeScript. Targeted to work for AWS http/rest endpoints and own all the normal middleware that might exist, like facilitating validation, serialization and cors.
 
+# Migrating from v3
+
+Version 4 requires Node.js 24, or Node.js 26 and later. It needs a peer `@mu-ts/logger` at `4.0.0-beta.14` or later. It also stops adding CORS `*` to library errors. Read [Migrating from v3 to v4](docs/migrating-v3-to-v4.md) before you upgrade.
+
 # Start
 
 Your handler for lambda needs to create and map the handling function to the router.
@@ -32,7 +36,7 @@ These mappings must be done in addition to the definition of the pathing within 
 * @get('/my-path', deserialize?: jsonSchema)
 * @put('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema)
 * @post('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema)
-* @put('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema)
+* @patch('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema)
 * @xdelete('/my-path')
 * @options('/my-path')
 
@@ -47,23 +51,25 @@ These helper methods can help reduce the amount of code you need to write.
 
 # Object Factory
 
-If your instances need complex instantiation, you can implement the `ObjectFactory` interface to populate the instances. The default implementation just uses 'new' on the class being decorated.
+If your instances need complex instantiation, you can implement the `ObjectFactory` interface to populate the instances. The default factory calls `new` once per decorated class and reuses that instance.
 
 Decorated functions recieve the registered 'instance' as the basis for execution of the function, `function.apply(instance, [request, context])`.
 
 This is useful if you are using IoC.
 
 ```
-import { ObjectFactory, Constructable } = '@mu-ts/endpoints';
+import { ObjectFactory, Constructable, HttpHandler } from '@mu-ts/endpoints';
 
 class MyObjectFactory implements ObjectFactory {
   
-  public instantiate<T>(constructable: Constructable<T>): T {
+  public resolve<T>(constructable: Constructable<T>): T {
     const name: string = constructable.name;
     const instance: T = superSpecialStuff(name);
     return instance
   }
 } 
+
+const router = HttpHandler.instance().objectFactory(new MyObjectFactory()).router();
 ```
 
 # Validation
@@ -110,20 +116,22 @@ const router: Router = HttpHandler.instance().serializer('application/xml', xmlS
 
 # Cors
 
-Use the @cors decorator, which is pretty self-explanatory. If you are using http endpoints instead of rest endpoints then cors should be a cloud formation setting and not something your code needs to handle.
+Use the `@cors` decorator to add CORS headers to the responses that a method returns. `HttpHandler.instance().cors()` sets shared values that each `@cors` options object overrides. If you are using http endpoints instead of rest endpoints then cors should be a cloud formation setting and not something your code needs to handle.
 
-Library-generated responses (400 validation, 501 no route, 500 errors, 400/502 malformed events) carry only the default headers. The library never adds `Access-Control-Allow-Origin: *` on its own; put CORS headers in your defaults if browsers must read those errors.
+The library never sets `Access-Control-Allow-Origin: *` for you. If `allowOrigin` is not set, the response has no `Access-Control-Allow-Origin` header.
+
+Library-generated responses (400 validation, 501 no route, 500 errors, and 400 or 502 for malformed events) do not pass through `@cors`. They carry only the default headers. If browsers must read those errors, put your origin in the defaults:
 
 ```
+const origin = 'https://app.example.com';
+
 const router = HttpHandler.instance()
-  .headers({
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': '*',
-  })
+  .cors({ allowOrigin: origin, allowHeaders: ['Authorization', 'Content-Type'] })
+  .headers({ 'Access-Control-Allow-Origin': origin })
   .router();
 ```
 
-Match those defaults to your `@cors` settings so schema-400 and router 500/501 responses stay readable from browsers.
+Do not use `*` with credentials. A browser rejects the response to a credentialed request when `Access-Control-Allow-Origin` is `*`. If you set `allowCredentials: true`, set `allowOrigin` to one exact origin, and add `'Access-Control-Allow-Credentials': 'true'` to the defaults. `Access-Control-Allow-Headers: *` does not cover `Authorization`, so list it by name.
 
 # Base64 bodies
 
@@ -160,6 +168,8 @@ Headers.useAuthviaRestDefaults();
 /** Or spread it yourself with overrides. */
 HttpHandler.instance().headers(authviaRestSecurityHeaders({ 'Cache-Control': 'private, max-age=60' }));
 ```
+
+Each of these calls replaces the defaults from an earlier call. To keep a CORS origin with the Authvia set, pass it as an override, for example `Headers.useAuthviaRestDefaults({ 'Access-Control-Allow-Origin': 'https://app.example.com' })`.
 
 # Logging
 
