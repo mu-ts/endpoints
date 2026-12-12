@@ -1,6 +1,8 @@
 import { expect } from 'chai';
 import 'mocha';
-import { EndpointRouter } from '../src/';
+import { EndpointRouter, HTTPAPIGatewayProxyResult } from '../src/';
+import { MockAPIGatewayEvent } from './mocks/MockAPIGatewayEvent';
+import { MockContext } from './mocks/MockContext';
 
 // describe('LoggerService', () => {
 //   describe('setLoggerFactory()', () => {
@@ -33,5 +35,30 @@ describe('EndpointRouter', () => {
     // will work and those that won't, and instead throw the exception below. After that, adjust
     // the actual implementation code to make the test prove that the new logic works.
     // expect(EndpointRouter.attachValidationHandler(function() {})).to.throw(new Error('Invalid validator supplied'));
+  });
+
+  it('returns a fixed 500 body and hides exception text', async () => {
+    const internalDetail: string = 'db password super-secret-value';
+    const event: MockAPIGatewayEvent = new MockAPIGatewayEvent();
+    event.body = '{}';
+    event.headers = {};
+    event.requestContext.requestId = 'req-500';
+
+    const serializer: { deserializeBody: (...args: unknown[]) => unknown } = (EndpointRouter as any).serializer;
+    const originalDeserialize: (...args: unknown[]) => unknown = serializer.deserializeBody;
+    serializer.deserializeBody = () => {
+      throw new Error(internalDetail);
+    };
+
+    try {
+      const result: HTTPAPIGatewayProxyResult = await EndpointRouter.handle(event, new MockContext());
+
+      expect(result.statusCode).to.equal(500);
+      expect(result.body).to.deep.equal({ message: 'Unexpected failure.' });
+      expect(JSON.stringify(result.body)).to.not.contain(internalDetail);
+      expect(result.headers).to.have.property('X-REQUEST-ID', 'req-500');
+    } finally {
+      serializer.deserializeBody = originalDeserialize;
+    }
   });
 });

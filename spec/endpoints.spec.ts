@@ -49,4 +49,29 @@ describe('EndpointDecorator', () => {
       endpointPromise.should.eventually.have.property('statusCode').that.equals(420),
     ]);
   });
+
+  it('returns a fixed 501 body and hides exception text', () => {
+    const internalDetail: string = 'db password super-secret-value';
+
+    class X {
+      test() {}
+    }
+
+    const event: APIGatewayProxyEvent = new MockAPIGatewayEvent();
+    event.requestContext.requestId = 'req-501';
+
+    const decorator: Function = endpoint('GET', '/list');
+    const descriptor: PropertyDescriptor = new MockPropertyDescriptor();
+    descriptor.value = () => Promise.reject(new Error(internalDetail));
+    decorator(X, 'test', descriptor);
+
+    const endpointPromise: Promise<HTTPAPIGatewayProxyResult> = descriptor.value(event, new MockContext());
+
+    return endpointPromise.then((response: HTTPAPIGatewayProxyResult) => {
+      response.should.have.property('statusCode').that.equals(501);
+      response.should.have.property('body').that.deep.equals({ message: 'Unexpected failure.' });
+      JSON.stringify(response.body).should.not.contain(internalDetail);
+      response.should.have.property('headers').that.have.property('X-REQUEST-ID', 'req-501');
+    });
+  });
 });
