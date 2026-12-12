@@ -155,6 +155,24 @@ describe('Router', () => {
     }
   });
 
+  it('does not re-parse decoded JSON string bodies during validation or log them', async () => {
+    const secret = 'password-secret-token';
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      const response = await router().handle(v2Post(secret), context);
+
+      expect(response.statusCode).toBe(400);
+      expect(JSON.stringify(response.body)).not.toContain(secret);
+
+      const logged = error.mock.calls.map((args: unknown[]) => JSON.stringify(args)).join('\n');
+      expect(logged).not.toContain(secret);
+      expect(logged).not.toContain('Unexpected token');
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('aligns Content-Type with the Accept-chosen serializer even when the handler set another type', async () => {
     class Typed {
       @get('/typed')

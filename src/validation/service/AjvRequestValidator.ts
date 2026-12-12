@@ -37,8 +37,8 @@ export class AjvRequestValidator implements Validator<ErrorObject> {
 
   public validate(request: HttpRequest<object>, schema: object): ErrorObject[] | undefined {
     const validate: ValidateFunction = this.compile(schema);
-    const body: unknown = typeof request.body === 'string' ? JSON.parse(request.body) : request.body;
-    if (validate(body)) return undefined;
+    // Body is already decoded by the request serializer; do not JSON.parse again (SyntaxError quotes payload).
+    if (validate(request.body)) return undefined;
     return validate.errors ?? undefined;
   }
 

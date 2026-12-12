@@ -162,7 +162,12 @@ export class Router {
         statusCode: malformed ? 400 : 502,
       };
     }
-    logger.error('HttpEndpointFunction implementation threw an exception.', error);
+    // SyntaxError messages from JSON.parse can quote request body text; never put them in logs.
+    if (error instanceof SyntaxError) {
+      logger.error('HttpEndpointFunction implementation threw an exception.', { reason: 'syntax-error' });
+    } else {
+      logger.error('HttpEndpointFunction implementation threw an exception.', error);
+    }
     if (error instanceof Error && error.message.includes('schema is invalid')) {
       return {
         body: { message: 'Validation schema for this route is invalid. Check your schema using a JSON schema validator.' },

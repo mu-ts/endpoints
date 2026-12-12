@@ -29,4 +29,15 @@ describe('AjvRequestValidator', () => {
 
     expect(response.body).toMatchObject({ errors: [{ attribute: 'a.b.c', keyword: 'type' }] });
   });
+
+  it('validates an already-decoded string body without JSON.parse', () => {
+    const validator = new AjvRequestValidator();
+    const schema = { type: 'object', required: ['name'], properties: { name: { type: 'string' } } };
+    const decoded = 'password-secret-token' as unknown as object;
+
+    const errors = validator.validate(request(decoded), schema) ?? [];
+
+    expect(errors.length).toBeGreaterThan(0);
+    expect(() => validator.validate(request(decoded), schema)).not.toThrow();
+  });
 });
