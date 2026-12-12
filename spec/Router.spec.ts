@@ -186,6 +186,37 @@ describe('Router', () => {
     expect(response.body).toBe('name=widget');
   });
 
+  it('dispatches by constructor identity when two endpoint classes share a name', async () => {
+    const register = (path: string, who: string): void => {
+      class Twin {
+        @get(path)
+        public handle(): Promise<HttpResponse> {
+          return Promise.resolve({ statusCode: 200, body: { who } });
+        }
+      }
+      expect(Twin.name).toBe('Twin');
+    };
+
+    register('/twin-a', 'a');
+    register('/twin-b', 'b');
+
+    const first = await router().handle({
+      ...v1Get(),
+      resource: '/twin-a',
+      path: '/twin-a',
+    }, context);
+    const second = await router().handle({
+      ...v1Get(),
+      resource: '/twin-b',
+      path: '/twin-b',
+    }, context);
+
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect(parseBody(first.body)).toEqual({ who: 'a' });
+    expect(parseBody(second.body)).toEqual({ who: 'b' });
+  });
+
   it('applies serialize schema to string bodies when Accept selects form-urlencoded', async () => {
     const serializeSchema = {
       properties: {
