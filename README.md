@@ -2,17 +2,21 @@
 
 Create a lightweight solution for routing endpoint requests received by a lambda function to different handlers, written in TypeScript. Targeted to work for AWS http/rest endpoints and own all the normal middleware that might exist, like facilitating validation, serialization and cors.
 
+# Migrating from v3
+
+Version 4 requires Node.js 24, or Node.js 26 and later. It needs a peer `@mu-ts/logger` at `4.0.0-beta.14` or later. It also stops adding CORS `*` to library errors. Read [Migrating from v3 to v4](docs/migrating-v3-to-v4.md) before you upgrade.
+
 # Start
 
 Your handler for lambda needs to create and map the handling function to the router.
 
 ```
 /**
- * It is recommended that you export an instance, and not just the class. This will help your system maintain
- * better control over how the class is constructed, as its not uncommon for contructors to contain dependencies
- * and if you have an IoC solution handling this, lets this framework stay un involved.
+ * Export the modules that register your decorated endpoint methods. The default
+ * ObjectFactory constructs those classes with `new`. Use a custom ObjectFactory
+ * when constructors need dependencies.
  *
- * _This has not yet been tested with a stand alon function outside of a class._
+ * _This has not yet been tested with a stand alone function outside of a class._
  */
 export * from './path/to/class/with/endpoints';
 
@@ -20,23 +24,23 @@ const router: Router = HttpHandler.instance().router();
 module.exports.rest = async (event: any, context: LambdaContext) => router.handle(event, context);
 ```
 
-Above this, you would export any of the classes (or functions) that are decorated with endpoint decorators.
+Above this, export the modules that contain your decorated endpoint methods.
 
 # Endpoints
 
-To map an endpoint, use the appropriate decorator for the action you want. Then add the resource path as the second argument.
+To map an endpoint, use the appropriate decorator for the action you want. The resource path is the first argument.
 
 These mappings must be done in addition to the definition of the pathing within your API gateway definition, that routes the requests to the Lambda function.
 
-* @any('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema) [beta] This has not gotten a lot of testing, but intended to be a 'catch all' for any action used on this path.
-* @get('/my-path', deserialize?: jsonSchema)
-* @put('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema)
-* @post('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema)
-* @put('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema)
+* @any('/my-path', validation?: ajvJsonSchema, deserialize?: jtdSchema, serialize?: jtdSchema) [beta] This has not gotten a lot of testing, but intended to be a 'catch all' for any action used on this path.
+* @get('/my-path', serialize?: jtdSchema)
+* @put('/my-path', validation?: ajvJsonSchema, deserialize?: jtdSchema, serialize?: jtdSchema)
+* @post('/my-path', validation?: ajvJsonSchema, deserialize?: jtdSchema, serialize?: jtdSchema)
+* @patch('/my-path', validation?: ajvJsonSchema, deserialize?: jtdSchema, serialize?: jtdSchema)
 * @xdelete('/my-path')
-* @options('/my-path')
+* @option('/my-path')
 
-The validation schema depends on the implementation of your Validator. The above presumes you are using AJV, which also provides the ability to transform an object to an alternative format. Generally this would be useful for the outbound request where you want to ensure that a contract is always respected, regardless of how the underlying object being serialized is changed. For example, adding a properly to the object would not result in the property being returned in a response, if you had a deserialization schema defined that did not include that additional property.
+`validation` uses AJV JSON Schema through the request validator. `deserialize` and `serialize` are Ajv JTD schemas for `JSONSerializer`. A JSON Schema in those slots fails at runtime with a route schema 500. Outbound filtering uses `serialize`, not `deserialize` or `validation`.
 
 # Sugar
 
@@ -47,23 +51,23 @@ These helper methods can help reduce the amount of code you need to write.
 
 # Object Factory
 
-If your instances need complex instantiation, you can implement the `ObjectFactory` interface to populate the instances. The default implementation just uses 'new' on the class being decorated.
+If your instances need complex instantiation, you can implement the `ObjectFactory` interface to populate the instances. The default factory calls `new` once per decorated class and reuses that instance. The router then calls `instance[methodName](request, context)` on the object your factory returns.
 
-Decorated functions recieve the registered 'instance' as the basis for execution of the function, `function.apply(instance, [request, context])`.
-
-This is useful if you are using IoC.
+This is useful if you are using IoC. A custom factory can return a singleton you constructed elsewhere. Exporting an instance alone does not change the default factory.
 
 ```
-import { ObjectFactory, Constructable } = '@mu-ts/endpoints';
+import { ObjectFactory, Constructable, HttpHandler } from '@mu-ts/endpoints';
 
 class MyObjectFactory implements ObjectFactory {
   
-  public instantiate<T>(constructable: Constructable<T>): T {
+  public resolve<T>(constructable: Constructable<T>): T {
     const name: string = constructable.name;
     const instance: T = superSpecialStuff(name);
     return instance
   }
 } 
+
+const router = HttpHandler.instance().objectFactory(new MyObjectFactory()).router();
 ```
 
 # Validation
@@ -92,38 +96,42 @@ const router: Router = HttpHandler.instance().validation(myValidator).router();
 Both application/json and application/x-www-form-urlencoded are supported out of the box.
 
 ```
-/** AJV is used by default **/
 const xmlSerializer: HttpSerializer = {
-  request?(body: string, schema?: object): object { 
+  contentType() {
+    return 'application/xml';
+  },
+  request?(body: string, schema?: object): object {
     // do a de-serialize
-  }
-  response?(body: string | Buffer | object, schema?: object): string {
+  },
+  response?(body: string | Buffer | object, schema?: object): Buffer {
     // do a serialize
-  }
-}
+  },
+};
 
 /**
- * You can add as many serializers to the main handler as you want by chainining more .serializer calls.
+ * Register one HttpSerializer per call. Each serializer reports its content type with contentType().
  */
-const router: Router = HttpHandler.instance().serializer('application/xml', xmlSerializer).router();
+const router: Router = HttpHandler.instance().serializer(xmlSerializer).router();
 ```
 
 # Cors
 
-Use the @cors decorator, which is pretty self-explanatory. If you are using http endpoints instead of rest endpoints then cors should be a cloud formation setting and not something your code needs to handle.
+Use the `@cors` decorator to add CORS headers to the responses that a method returns. `HttpHandler.instance().cors()` sets shared values that each `@cors` options object overrides. If you are using http endpoints instead of rest endpoints then cors should be a cloud formation setting and not something your code needs to handle.
 
-Library-generated responses (400 validation, 501 no route, 500 errors, 400/502 malformed events) carry only the default headers. The library never adds `Access-Control-Allow-Origin: *` on its own; put CORS headers in your defaults if browsers must read those errors.
+The library never sets `Access-Control-Allow-Origin: *` for you. If `allowOrigin` is not set, the response has no `Access-Control-Allow-Origin` header.
+
+Library-generated responses (400 validation, 501 no route, 500 errors, and 400 or 502 for malformed events) do not pass through `@cors`. They carry only the default headers. If browsers must read those errors, put your origin in the defaults:
 
 ```
+const origin = 'https://app.example.com';
+
 const router = HttpHandler.instance()
-  .headers({
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': '*',
-  })
+  .cors({ allowOrigin: origin, allowHeaders: ['Authorization', 'Content-Type'] })
+  .headers({ 'Access-Control-Allow-Origin': origin })
   .router();
 ```
 
-Match those defaults to your `@cors` settings so schema-400 and router 500/501 responses stay readable from browsers.
+Do not use `*` with credentials. A browser rejects the response to a credentialed request when `Access-Control-Allow-Origin` is `*`. If you set `allowCredentials: true`, set `allowOrigin` to one exact origin, and add `'Access-Control-Allow-Credentials': 'true'` to the defaults. `Access-Control-Allow-Headers: *` does not cover `Authorization`, so list it by name.
 
 # Base64 bodies
 
@@ -161,6 +169,8 @@ Headers.useAuthviaRestDefaults();
 HttpHandler.instance().headers(authviaRestSecurityHeaders({ 'Cache-Control': 'private, max-age=60' }));
 ```
 
+Each of these calls replaces the defaults from an earlier call. To keep a CORS origin with the Authvia set, pass it as an override, for example `Headers.useAuthviaRestDefaults({ 'Access-Control-Allow-Origin': 'https://app.example.com' })`.
+
 # Logging
 
 Logs go through the `@mu-ts/logger` peer under `mu-ts.endpoints.Router`. Raise it with `LOG_LEVEL='info;mu-ts.endpoints.Router debug'`.
@@ -177,7 +187,7 @@ import { HttpHandler, LambdaContext, Router } from '@mu-ts/endpoints';
 export * from './memories/CreateUser';  // @post
 export * from './memories/GetUser';     // @get
 export * from './memories/UpdateUser';  // @patch
-export * from './memories/DeleteUser';  // @_delete
+export * from './memories/DeleteUser';  // @xdelete
 export * from './memories/ListUsers';   // @get
 
 /**

@@ -30,6 +30,7 @@
   "files": [
     "lib/*",
     "README.md",
+    "docs/migrating-v3-to-v4.md",
     "LICENSE",
     "CODE_OF_CONDUCT.md"
   ],
