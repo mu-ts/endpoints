@@ -53,7 +53,7 @@ node .cursor/skills/verify-endpoints-route-selection/scripts/check-route-selecti
 TLA2TOOLS=/path/to/tla2tools.jar   .cursor/skills/verify-endpoints-route-selection/scripts/run-model.sh
 ```
 
-`run-model.sh` requires `TLA2TOOLS` and merges TLC stdout+stderr into the log before grepping the invariant marker.
+`run-model.sh` runs `java` on `TLA2TOOLS` as-is, so point it at a jar you downloaded and trust. With `TLA2TOOLS` unset or empty, the only fallback is `$HOME/tla/tla2tools.jar`. The script refuses any jar that resolves under `/tmp`, because any local user can plant a file there. It merges TLC stdout+stderr into the log before grepping the invariant marker.
 
 ## Distinguish real bugs from modeling errors
 

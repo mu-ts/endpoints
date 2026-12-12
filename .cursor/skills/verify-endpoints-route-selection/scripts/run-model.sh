@@ -12,16 +12,20 @@ OUT="${1:-}"
 PROOF_DIR="$SKILL_DIR/proof/tlc"
 mkdir -p "$PROOF_DIR"
 
-TLA2TOOLS="${TLA2TOOLS:-}"
-if [[ -z "$TLA2TOOLS" ]]; then
-  for candidate in /tmp/tla/tla2tools.jar "$HOME/tla/tla2tools.jar"; do
-    if [[ -f "$candidate" ]]; then TLA2TOOLS="$candidate"; break; fi
-  done
-fi
-if [[ -z "$TLA2TOOLS" || ! -f "$TLA2TOOLS" ]]; then
-  echo "Set TLA2TOOLS to tla2tools.jar (Java 11+). Download: https://github.com/tlaplus/tlaplus/releases" >&2
+TLA2TOOLS="${TLA2TOOLS:-$HOME/tla/tla2tools.jar}"
+JAR_SOURCES='Set TLA2TOOLS to a trusted tla2tools.jar (Java 11+) or install one at $HOME/tla/tla2tools.jar. Jars under /tmp are refused: any local user can plant one there. Download: https://github.com/tlaplus/tlaplus/releases'
+if [[ ! -f "$TLA2TOOLS" ]]; then
+  echo "No tla2tools.jar at $TLA2TOOLS. $JAR_SOURCES" >&2
   exit 2
 fi
+# realpath also catches symlinks into /tmp and macOS /private/tmp. Assigned so a failure exits under set -e.
+JAR_REAL="$(realpath "$TLA2TOOLS")"
+case "$JAR_REAL" in
+  /tmp/* | /private/tmp/*)
+    echo "Refusing $TLA2TOOLS: it resolves under /tmp. $JAR_SOURCES" >&2
+    exit 2
+    ;;
+esac
 JAVA_BIN="${JAVA:-java}"
 
 for required in "$MODEL" "$CFG_OK" "$CFG_BROKEN"; do
