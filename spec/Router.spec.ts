@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { cors } from '../src/cors/decorator/cors';
 import { get } from '../src/endpoints/decorators/get';
 import { post } from '../src/endpoints/decorators/post';
 import { HttpRequest } from '../src/endpoints/model/HttpRequest';
@@ -215,6 +216,28 @@ describe('Router', () => {
     expect(second.statusCode).toBe(200);
     expect(parseBody(first.body)).toEqual({ who: 'a' });
     expect(parseBody(second.body)).toEqual({ who: 'b' });
+  });
+
+  it('applies @cors when listed above the verb decorator', async () => {
+    HttpHandler.instance().cors({ allowOrigin: 'https://example.com' });
+
+    class CorsAbove {
+      @cors()
+      @get('/cors-above')
+      public handle(): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 200, body: { ok: true }, headers: {} });
+      }
+    }
+    expect(CorsAbove.name).toBe('CorsAbove');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/cors-above',
+      path: '/cors-above',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers?.['Access-Control-Allow-Origin']).toBe('https://example.com');
   });
 
   it('applies serialize schema to string bodies when Accept selects form-urlencoded', async () => {
