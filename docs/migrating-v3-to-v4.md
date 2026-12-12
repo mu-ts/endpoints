@@ -80,6 +80,12 @@ if (typeof domainName !== 'string' || !domainName) {
 }
 ```
 
+## `@redacted` is gone
+
+Version 3 applied an `@redacted` response filter that omitted top-level fields unless `authorizer.scope` or the `https://authvia.com/role` claim listed an exception. Version 4 removed that decorator and the filter. The router does not read authorizer scope or role when it serializes a response.
+
+Handlers must omit sensitive fields themselves before they return, or leave that work to host or Authvia middleware outside `@mu-ts/endpoints`. The optional JTD `serialize` schema on a route is a shared allowlist for every caller. It is not role-aware or scope-aware. Authvia role and scope redaction stays outside this package.
+
 ## Other response changes
 
 These changes affect clients that read error responses:
