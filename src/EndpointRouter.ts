@@ -21,6 +21,11 @@ LoggerService.registerFilter(new SensitiveNameLoggerFilter());
 LoggerService.registerFilter(new CreditCardLoggerFilter());
 
 /**
+ * Exception text stays in the server logs; callers only ever see this.
+ */
+export const UNEXPECTED_FAILURE_MESSAGE: string = 'Unexpected failure.';
+
+/**
  * Singleton that contains all the routes registered for this
  * endpoint.
  */
@@ -145,7 +150,8 @@ export abstract class EndpointRouter {
 
       return returnResponse as HTTPAPIGatewayProxyResult;
     } catch (error) {
-      return HTTPAPIGatewayProxyResult.setBody({ message: `Critical failure: ${error.message}` })
+      this.logger.error(error, 'handle()', 'unexpected failure');
+      return HTTPAPIGatewayProxyResult.setBody({ message: UNEXPECTED_FAILURE_MESSAGE })
         .setStatusCode(500)
         .addHeader('X-REQUEST-ID', _event.requestContext.requestId);
     }

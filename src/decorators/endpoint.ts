@@ -1,4 +1,4 @@
-import { EndpointRouter } from '../EndpointRouter';
+import { EndpointRouter, UNEXPECTED_FAILURE_MESSAGE } from '../EndpointRouter';
 import { EndpointEvent, HTTPAction } from '../model';
 import { EventCondition, Validation } from '../interfaces';
 import { HTTPAPIGatewayProxyResult } from '../HTTPAPIGatewayProxyResult';
@@ -64,7 +64,7 @@ export function endpoint(action: HTTPAction | string, path?: string, condition?:
         })
         .catch((error: any) => {
           logger.error(error, 'endpoint() - problem executing function');
-          return HTTPAPIGatewayProxyResult.setBody({ message: error.message }).setStatusCode(501).addHeader('X-REQUEST-ID', event.requestContext.requestId);
+          return HTTPAPIGatewayProxyResult.setBody({ message: UNEXPECTED_FAILURE_MESSAGE }).setStatusCode(501).addHeader('X-REQUEST-ID', event.requestContext.requestId);
         });
     };
 
