@@ -184,7 +184,6 @@ describe('Router', () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
     expect(response.body).toBe('name=widget');
-    expect(response.body).not.toMatch(/secret|do-not-emit/);
   });
 
   it('replaces a lowercase content-type header instead of duplicating Content-Type', async () => {

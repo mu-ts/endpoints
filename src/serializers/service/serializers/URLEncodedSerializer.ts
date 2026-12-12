@@ -13,11 +13,6 @@ export class URLEncodedSerializer implements HttpSerializer {
     return 'application/x-www-form-urlencoded';
   }
 
-  /**
-   *
-   * @param body in the querystring format, converted to an object.
-   * @returns
-   */
   public request?(body: string): object {
     return body.split('&')
       .reduce((accumulator: Record<string, string>, kvp: string) => {
@@ -33,12 +28,6 @@ export class URLEncodedSerializer implements HttpSerializer {
     return decodeURIComponent(component.replaceAll('+', ' '));
   }
 
-  /**
-   *
-   * @param body string or buffers are returned, objects are expected to be flat.
-   * @param schema JTD serialize schema; when set, only schema-allowed fields are encoded.
-   * @returns
-   */
   public response?(body: string | Buffer | object, schema?: object): Buffer {
     if (typeof body === 'string') return Buffer.from(body, 'utf-8');
     if (Buffer.isBuffer(body)) return body;
