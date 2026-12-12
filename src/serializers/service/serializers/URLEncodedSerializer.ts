@@ -29,8 +29,12 @@ export class URLEncodedSerializer implements HttpSerializer {
   }
 
   public response?(body: string | Buffer | object, schema?: object): Buffer {
-    if (typeof body === 'string') return Buffer.from(body, 'utf-8');
-    if (Buffer.isBuffer(body)) return body;
+    if (!schema) {
+      if (typeof body === 'string') return Buffer.from(body, 'utf-8');
+      if (Buffer.isBuffer(body)) return body;
+    } else if (typeof body === 'string' || Buffer.isBuffer(body)) {
+      body = this.request!(typeof body === 'string' ? body : body.toString('utf-8'));
+    }
 
     const filtered: Record<string, unknown> = schema
       ? JSON.parse(this.ajv.compileSerializer(schema as SchemaObject)(body)) as Record<string, unknown>

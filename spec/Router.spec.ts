@@ -186,6 +186,53 @@ describe('Router', () => {
     expect(response.body).toBe('name=widget');
   });
 
+  it('does not leak serialize-schema-omitted fields from string or buffer form bodies', async () => {
+    const serializeSchema = {
+      properties: {
+        name: { type: 'string' },
+      },
+    };
+
+    class FilteredRaw {
+      @get('/filtered-string', serializeSchema)
+      public filteredString(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          body: 'name=widget&secret=do-not-emit',
+        });
+      }
+
+      @get('/filtered-buffer', serializeSchema)
+      public filteredBuffer(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          body: Buffer.from('name=widget&secret=do-not-emit', 'utf-8'),
+        });
+      }
+    }
+    expect(FilteredRaw.name).toBe('FilteredRaw');
+
+    const stringResponse = await router().handle({
+      ...v1Get(),
+      resource: '/filtered-string',
+      path: '/filtered-string',
+      headers: { accept: 'application/x-www-form-urlencoded' },
+    }, context);
+    expect(stringResponse.statusCode).toBe(200);
+    expect(stringResponse.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
+    expect(stringResponse.body).toBe('name=widget');
+
+    const bufferResponse = await router().handle({
+      ...v1Get(),
+      resource: '/filtered-buffer',
+      path: '/filtered-buffer',
+      headers: { accept: 'application/x-www-form-urlencoded' },
+    }, context);
+    expect(bufferResponse.statusCode).toBe(200);
+    expect(bufferResponse.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
+    expect(bufferResponse.body).toBe('name=widget');
+  });
+
   it('replaces a lowercase content-type header instead of duplicating Content-Type', async () => {
     class Lower {
       @get('/lower-ct')
