@@ -80,14 +80,11 @@ export abstract class EndpointRouter {
       this.logger.trace('handle()', 'event', event);
       this.logger.trace('handle()', ' routes', { data: EndpointRoutes.getRoutes() });
 
-      const { httpMethod, path, queryStringParameters, body, requestContext, headers  } = event;
+      const { httpMethod, resource, requestContext } = event;
       this.logger.info('handle()', 'request path', {
         httpMethod,
-        path,
-        queryStringParameters,
-        body,
-        requestContext,
-        headers
+        resource,
+        requestId: requestContext && requestContext.requestId,
       });
 
       const routeOptions: Array<EndpointRoute> = EndpointRoutes.getRoutes()
@@ -137,11 +134,10 @@ export abstract class EndpointRouter {
       // delete response.type; // TODO: is there a better way to handle removing 'type' from the response, doesn't seem to like it
       const { type, ...returnResponse } = response; // removing 'type' from response being returned
 
-      try {
-        this.logger.info('handle()', 'response after serializing', { ...returnResponse, ...{ body: JSON.parse(returnResponse.body) } });
-      } catch (error) {
-        this.logger.info('handle()', 'response after serializing catch', { returnResponse });
-      }
+      this.logger.info('handle()', 'response after serializing', {
+        requestId: event.requestContext && event.requestContext.requestId,
+        statusCode: returnResponse.statusCode,
+      });
 
       return returnResponse as HTTPAPIGatewayProxyResult;
     } catch (error) {
