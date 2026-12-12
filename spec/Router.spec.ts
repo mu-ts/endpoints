@@ -156,6 +156,37 @@ describe('Router', () => {
     expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['Content-Type']);
   });
 
+  it('does not leak serialize-schema-omitted fields when Accept selects form-urlencoded', async () => {
+    const serializeSchema = {
+      properties: {
+        name: { type: 'string' },
+      },
+    };
+
+    class Filtered {
+      @get('/filtered', serializeSchema)
+      public filtered(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          body: { name: 'widget', secret: 'do-not-emit' },
+        });
+      }
+    }
+    expect(Filtered.name).toBe('Filtered');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/filtered',
+      path: '/filtered',
+      headers: { accept: 'application/x-www-form-urlencoded' },
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
+    expect(response.body).toBe('name=widget');
+    expect(response.body).not.toMatch(/secret|do-not-emit/);
+  });
+
   it('replaces a lowercase content-type header instead of duplicating Content-Type', async () => {
     class Lower {
       @get('/lower-ct')
