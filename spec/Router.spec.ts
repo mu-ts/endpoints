@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cors } from '../src/cors/decorator/cors';
 import { get } from '../src/endpoints/decorators/get';
@@ -131,6 +131,28 @@ describe('Router', () => {
     expect(parseBody(schemaFault.body)).toEqual({
       message: 'Validation schema for this route is invalid. Check your schema using a JSON schema validator.',
     });
+  });
+
+  it('does not log request body text when JSON deserialize fails', async () => {
+    const panLike = '4111111111111111';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const response = await router().handle({
+        ...v2Post({}),
+        body: `[${panLike},]`,
+      }, context);
+
+      expect(response.statusCode).toBe(400);
+      expect(parseBody(response.body)).toEqual({ message: 'Malformed request body.' });
+
+      const logged = warn.mock.calls.map((args: unknown[]) => JSON.stringify(args)).join('\n');
+      expect(logged).toContain('malformed-body');
+      expect(logged).not.toContain(panLike);
+      expect(logged).not.toContain('Unexpected token');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('aligns Content-Type with the Accept-chosen serializer even when the handler set another type', async () => {

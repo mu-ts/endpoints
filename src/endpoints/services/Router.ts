@@ -69,7 +69,8 @@ export class Router {
       } catch (error) {
         // Invalid route deserialize schemas are a server misconfiguration (500 via failure()), not a client 400.
         if (error instanceof Error && error.message.includes('schema is invalid')) throw error;
-        logger.warn('Unable to deserialize request body.', error);
+        // Do not log the SyntaxError: Node JSON.parse messages quote request body text.
+        logger.warn('Unable to deserialize request body.', { reason: 'malformed-body' });
         return { body: { message: 'Malformed request body.' }, statusCode: 400 };
       }
     }
