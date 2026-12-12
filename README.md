@@ -28,19 +28,19 @@ Above this, export the modules that contain your decorated endpoint methods.
 
 # Endpoints
 
-To map an endpoint, use the appropriate decorator for the action you want. Then add the resource path as the second argument.
+To map an endpoint, use the appropriate decorator for the action you want. The resource path is the first argument.
 
 These mappings must be done in addition to the definition of the pathing within your API gateway definition, that routes the requests to the Lambda function.
 
-* @any('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema) [beta] This has not gotten a lot of testing, but intended to be a 'catch all' for any action used on this path.
-* @get('/my-path', serialize?: jsonSchema)
-* @put('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema)
-* @post('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema)
-* @patch('/my-path', validation?: ajvValidationSchema, deserialize?: jsonSchema, serialize?: jsonSchema)
+* @any('/my-path', validation?: ajvJsonSchema, deserialize?: jtdSchema, serialize?: jtdSchema) [beta] This has not gotten a lot of testing, but intended to be a 'catch all' for any action used on this path.
+* @get('/my-path', serialize?: jtdSchema)
+* @put('/my-path', validation?: ajvJsonSchema, deserialize?: jtdSchema, serialize?: jtdSchema)
+* @post('/my-path', validation?: ajvJsonSchema, deserialize?: jtdSchema, serialize?: jtdSchema)
+* @patch('/my-path', validation?: ajvJsonSchema, deserialize?: jtdSchema, serialize?: jtdSchema)
 * @xdelete('/my-path')
 * @option('/my-path')
 
-The validation schema depends on the implementation of your Validator. The above presumes you are using AJV, which also provides the ability to transform an object to an alternative format. Generally this would be useful for the outbound request where you want to ensure that a contract is always respected, regardless of how the underlying object being serialized is changed. For example, adding a properly to the object would not result in the property being returned in a response, if you had a deserialization schema defined that did not include that additional property.
+`validation` uses AJV JSON Schema through the request validator. `deserialize` and `serialize` are Ajv JTD schemas for `JSONSerializer`. A JSON Schema in those slots fails at runtime with a route schema 500. Outbound filtering uses `serialize`, not `deserialize` or `validation`.
 
 # Sugar
 
@@ -187,7 +187,7 @@ import { HttpHandler, LambdaContext, Router } from '@mu-ts/endpoints';
 export * from './memories/CreateUser';  // @post
 export * from './memories/GetUser';     // @get
 export * from './memories/UpdateUser';  // @patch
-export * from './memories/DeleteUser';  // @_delete
+export * from './memories/DeleteUser';  // @xdelete
 export * from './memories/ListUsers';   // @get
 
 /**

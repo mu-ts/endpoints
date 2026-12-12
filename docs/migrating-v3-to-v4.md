@@ -54,7 +54,7 @@ Headers.useAuthviaRestDefaults({ 'Access-Control-Allow-Origin': 'https://app.exa
 
 ## Base64 request bodies are decoded once
 
-Version 3 passed `event.body` through unchanged when `isBase64Encoded` was `true`. Version 4 decodes the body to a UTF-8 string before routing, so your endpoint gets the decoded text in `request.body`.
+Version 3 passed `event.body` through unchanged when `isBase64Encoded` was `true`. Version 4 decodes the body to a UTF-8 string during normalize. The request serializer then runs on that string. For `application/json`, your endpoint method usually receives a parsed object in `request.body`, not the UTF-8 string.
 
 Your Lambda handler can decode the body before it calls `router.handle()`. For example, a webhook signature check needs the raw bytes. If you decode first, set `isBase64Encoded` to `false` after you decode. Otherwise the library decodes your text a second time and the body is corrupt.
 
