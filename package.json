@@ -1,6 +1,6 @@
 {
   "name": "@mu-ts/endpoints",
-  "version": "4.0.0-beta.7",
+  "version": "4.0.0-beta.8",
   "description": "Simple REST endpoint and action routing.",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -54,7 +54,7 @@
     "@mu-ts/logger": ">=4.0.0-beta.14"
   },
   "dependencies": {
-    "ajv": "^8.12.0",
+    "ajv": "^8.20.0",
     "ajv-errors": "^3.0.0",
     "ajv-formats": "^3.0.1"
   },
