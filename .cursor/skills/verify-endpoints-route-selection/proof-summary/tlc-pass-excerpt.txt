@@ -1,0 +1,4 @@
+Finished computing initial states: 12 distinct states generated at 2026-12-07 23:19:51.
+Model checking completed. No error has been found.
+36 states generated, 24 distinct states found, 0 states left on queue.
+Finished in 00s at (2026-12-07 23:19:51)
