@@ -133,6 +133,36 @@ describe('Router', () => {
     });
   });
 
+  it('returns 400 when a JTD deserialize schema rejects the body without logging payload text', async () => {
+    const secret = '4111111111111111';
+    class DeserializeRoute {
+      @post('/jtd-body', undefined, { properties: { name: { type: 'string' } } })
+      public create(_request: HttpRequest<unknown>): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 201, body: { ok: true } });
+      }
+    }
+    expect(DeserializeRoute.name).toBe('DeserializeRoute');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const response = await router().handle({
+        ...fixture('v2.post'),
+        rawPath: '/jtd-body',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 1, pan: secret }),
+      }, context);
+
+      expect(response.statusCode).toBe(400);
+      expect(parseBody(response.body)).toEqual({ message: 'Malformed request body.' });
+
+      const logged = warn.mock.calls.map((args: unknown[]) => JSON.stringify(args)).join('\n');
+      expect(logged).toContain('malformed-body');
+      expect(logged).not.toContain(secret);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('does not log request body text when JSON deserialize fails', async () => {
     const panLike = '4111111111111111';
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

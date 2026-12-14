@@ -2,8 +2,11 @@ import Ajv, { SchemaObject } from 'ajv/dist/jtd';
 
 import { HttpSerializer } from '../../model/HttpSerializer';
 
+type JtdSerializer = (data: unknown) => string;
+
 export class URLEncodedSerializer implements HttpSerializer {
   private readonly ajv: Ajv;
+  private readonly serializers: WeakMap<object, JtdSerializer> = new WeakMap();
 
   constructor() {
     this.ajv = new Ajv();
@@ -39,10 +42,19 @@ export class URLEncodedSerializer implements HttpSerializer {
     if (typeof value === 'string') value = JSON.parse(value) as object;
 
     const filtered: Record<string, unknown> = JSON.parse(
-      this.ajv.compileSerializer(schema as SchemaObject)(value),
+      this.serializerFor(schema)(value),
     ) as Record<string, unknown>;
 
     return URLEncodedSerializer.encodeObject(filtered);
+  }
+
+  private serializerFor(schema: object): JtdSerializer {
+    let serialize: JtdSerializer | undefined = this.serializers.get(schema);
+    if (!serialize) {
+      serialize = this.ajv.compileSerializer(schema as SchemaObject);
+      this.serializers.set(schema, serialize);
+    }
+    return serialize;
   }
 
   private static encodeObject(body: Record<string, unknown>): Buffer {

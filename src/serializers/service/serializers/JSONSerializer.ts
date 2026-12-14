@@ -2,8 +2,12 @@ import Ajv, { JTDParser, SchemaObject } from 'ajv/dist/jtd';
 
 import { HttpSerializer } from '../../model/HttpSerializer';
 
+type JtdSerializer = (data: unknown) => string;
+
 export class JSONSerializer implements HttpSerializer {
   private readonly ajv: Ajv;
+  private readonly parsers: WeakMap<object, JTDParser> = new WeakMap();
+  private readonly serializers: WeakMap<object, JtdSerializer> = new WeakMap();
 
   constructor() {
     this.ajv = new Ajv();
@@ -15,8 +19,13 @@ export class JSONSerializer implements HttpSerializer {
 
   request?(body: string, schema?: object): object {
     if (!schema) return JSON.parse(body) as object;
-    const parser: JTDParser = this.ajv.compileParser(schema as SchemaObject);
-    return parser(body) as object;
+    const parser: JTDParser = this.parserFor(schema);
+    const parsed: unknown = parser(body);
+    // Ajv JTD parsers return undefined (and set parser.message/position) instead of throwing.
+    if (parsed === undefined) {
+      throw new Error('Malformed request body.');
+    }
+    return parsed as object;
   }
 
   response?(body?: string | Buffer | object, schema?: object): Buffer {
@@ -26,6 +35,24 @@ export class JSONSerializer implements HttpSerializer {
       if (Buffer.isBuffer(body)) return body;
       return Buffer.from(JSON.stringify(body), 'utf-8');
     }
-    return Buffer.from(this.ajv.compileSerializer(schema as SchemaObject)(body), 'utf-8');
+    return Buffer.from(this.serializerFor(schema)(body), 'utf-8');
+  }
+
+  private parserFor(schema: object): JTDParser {
+    let parser: JTDParser | undefined = this.parsers.get(schema);
+    if (!parser) {
+      parser = this.ajv.compileParser(schema as SchemaObject);
+      this.parsers.set(schema, parser);
+    }
+    return parser;
+  }
+
+  private serializerFor(schema: object): JtdSerializer {
+    let serialize: JtdSerializer | undefined = this.serializers.get(schema);
+    if (!serialize) {
+      serialize = this.ajv.compileSerializer(schema as SchemaObject);
+      this.serializers.set(schema, serialize);
+    }
+    return serialize;
   }
 }

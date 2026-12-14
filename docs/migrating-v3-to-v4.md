@@ -92,5 +92,6 @@ These changes affect clients that read error responses:
 
 - Validation 400 error items have `attribute`, `message`, and `keyword`. Version 3 items had `attribute` and `message`, plus a `data` object that echoed the submitted value for most keywords. Version 4 never echoes submitted values.
 - A nested `attribute` joins every path segment with `.`, for example `card.billing.zip`. For a `required` or `additionalProperties` error, the last segment is the property name.
-- A request body that the serializer cannot parse returns 400, not 500.
+- A request body that the serializer cannot parse returns 400 with `{ message: 'Malformed request body.' }`, not 500. That includes invalid JSON when there is no `deserialize` schema, and a failed Ajv JTD `deserialize` parse (invalid JSON or data that does not match the JTD schema). Field-level `errors[]` still come only from JSON Schema `validation`.
+- Earlier betas that used a `deserialize` JTD schema could leave `request.body` as `undefined` when the JTD parser failed, then run `validation` or the handler. Current v4 returns the malformed-body 400 instead and does not call the handler.
 - A malformed event returns 400, and an event that the library cannot read returns 502. Version 3 threw, so the Lambda invocation failed.

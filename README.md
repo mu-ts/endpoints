@@ -40,7 +40,9 @@ These mappings must be done in addition to the definition of the pathing within 
 * @xdelete('/my-path')
 * @option('/my-path')
 
-`validation` uses AJV JSON Schema through the request validator. `deserialize` and `serialize` are Ajv JTD schemas for `JSONSerializer`. A JSON Schema in those slots fails at runtime with a route schema 500. Outbound filtering uses `serialize`, not `deserialize` or `validation`.
+`validation` uses AJV JSON Schema through the request validator. `deserialize` and `serialize` are Ajv JTD schemas for `JSONSerializer`. A JSON Schema in those slots fails at runtime with a route schema 500. Outbound filtering uses `serialize`, not `deserialize` or `validation`. When `deserialize` is set and the JTD parser rejects the body, the router returns `400` with `{ message: 'Malformed request body.' }` (same shape as bad JSON without a deserialize schema). Attribute-level `errors[]` come only from `validation`.
+
+Pass a **stable schema object** (module-scope import or `json('…')` at load time). Ajv caches compiled validators by object identity, so a new object literal per request recompiles every time. See [Managing schemas](https://ajv.js.org/guide/managing-schemas.html). Prefer `"format": "uuid"` from `ajv-formats` for new schemas; the custom `"isUUID": true` keyword remains for existing callers.
 
 # Sugar
 

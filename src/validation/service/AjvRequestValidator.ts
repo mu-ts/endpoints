@@ -1,7 +1,6 @@
 import Ajv, { ErrorObject, ValidateFunction } from 'ajv';
 import ajvErrors from 'ajv-errors';
 import ajvFormats from 'ajv-formats';
-import ajvKeywords from 'ajv-keywords';
 
 import { HttpRequest } from '../../endpoints/model/HttpRequest';
 import { HttpResponse } from '../../endpoints/model/HttpResponse';
@@ -32,7 +31,6 @@ export class AjvRequestValidator implements Validator<ErrorObject> {
     });
     ajvErrors(this.ajv);
     ajvFormats(this.ajv);
-    ajvKeywords(this.ajv, ['transform']);
   }
 
   public validate(request: HttpRequest<object>, schema: object): ErrorObject[] | undefined {
