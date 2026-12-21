@@ -116,7 +116,8 @@ function isNullableFormNull(value: unknown, schema: JtdSchema): boolean {
   if (schema.nullable !== true) return false;
   if (value === null) return true;
   if (value !== 'null') return false;
-  return schema.type !== 'string' && schema.enum === undefined;
+  if (schema.type === 'string') return false;
+  return schema.enum === undefined || !schema.enum.includes('null');
 }
 
 function coerceProperties(value: unknown, schema: JtdSchema, root: JtdSchema): unknown {

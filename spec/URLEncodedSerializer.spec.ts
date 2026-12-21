@@ -97,6 +97,21 @@ describe('URLEncodedSerializer', () => {
     })).toEqual({ qty: null });
   });
 
+  it('treats form null as JSON null on a nullable enum that does not list null', () => {
+    const serializer = new URLEncodedSerializer();
+
+    expect(serializer.request?.('role=null', {
+      properties: { role: { enum: ['admin', 'user'], nullable: true } },
+    })).toEqual({ role: null });
+    expect(serializer.request?.('role=null', {
+      definitions: { role: { enum: ['admin', 'user'] } },
+      properties: { role: { ref: 'role', nullable: true } },
+    })).toEqual({ role: null });
+    expect(() => serializer.request?.('role=null', {
+      properties: { role: { enum: ['admin', 'user'] } },
+    })).toThrow('Malformed request body.');
+  });
+
   it('keeps own __proto__ keys so extra properties still fail closed', () => {
     const serializer = new URLEncodedSerializer();
     const extraSchema = {
