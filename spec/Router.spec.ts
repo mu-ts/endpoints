@@ -142,6 +142,36 @@ describe('Router', () => {
     }
   });
 
+  it('returns 400 when a form body fails the route deserialize schema', async () => {
+    class FormDeserialize {
+      @post('/form-jtd', undefined, { properties: { name: { type: 'string' } } })
+      public create(request: HttpRequest<unknown>): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 201, body: { received: request.body } });
+      }
+    }
+    expect(FormDeserialize.name).toBe('FormDeserialize');
+
+    const rejected = await router().handle({
+      ...fixture('v2.post'),
+      rawPath: '/form-jtd',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'name=widget&secret=do-not-trust',
+    }, context);
+
+    expect(rejected.statusCode).toBe(400);
+    expect(parseBody(rejected.body)).toEqual({ message: 'Malformed request body.' });
+
+    const accepted = await router().handle({
+      ...fixture('v2.post'),
+      rawPath: '/form-jtd',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'name=widget',
+    }, context);
+
+    expect(accepted.statusCode).toBe(201);
+    expect(parseBody(accepted.body)).toEqual({ received: { name: 'widget' } });
+  });
+
   it('returns 400 for malformed JSON bodies and 500 for invalid deserialize schemas', async () => {
     class BadSchema {
       @post('/bad-schema', undefined, { type: 'not-a-jtd-schema' })

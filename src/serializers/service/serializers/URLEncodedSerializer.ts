@@ -1,4 +1,4 @@
-import Ajv, { SchemaObject } from 'ajv/dist/jtd';
+import Ajv, { JTDParser, SchemaObject } from 'ajv/dist/jtd';
 
 import { HttpSerializer } from '../../model/HttpSerializer';
 
@@ -6,6 +6,7 @@ type JtdSerializer = (data: unknown) => string;
 
 export class URLEncodedSerializer implements HttpSerializer {
   private readonly ajv: Ajv;
+  private readonly parsers: WeakMap<object, JTDParser> = new WeakMap();
   private readonly serializers: WeakMap<object, JtdSerializer> = new WeakMap();
 
   constructor() {
@@ -16,8 +17,8 @@ export class URLEncodedSerializer implements HttpSerializer {
     return 'application/x-www-form-urlencoded';
   }
 
-  public request?(body: string): object {
-    return body.split('&')
+  public request?(body: string, schema?: object): object {
+    const parsed: Record<string, string> = body.split('&')
       .reduce((accumulator: Record<string, string>, kvp: string) => {
         const separator: number = kvp.indexOf('=');
         const key: string = separator === -1 ? kvp : kvp.substring(0, separator);
@@ -25,6 +26,14 @@ export class URLEncodedSerializer implements HttpSerializer {
         accumulator[URLEncodedSerializer.decode(key)] = URLEncodedSerializer.decode(value);
         return accumulator;
       }, {});
+    if (!schema) return parsed;
+
+    const deserialized: unknown = this.parserFor(schema)(JSON.stringify(parsed));
+    // Same fail-closed contract as JSONSerializer: a JTD miss must not reach the handler.
+    if (deserialized === undefined) {
+      throw new Error('Malformed request body.');
+    }
+    return deserialized as object;
   }
 
   private static decode(component: string): string {
@@ -46,6 +55,15 @@ export class URLEncodedSerializer implements HttpSerializer {
     ) as Record<string, unknown>;
 
     return URLEncodedSerializer.encodeObject(filtered);
+  }
+
+  private parserFor(schema: object): JTDParser {
+    let parser: JTDParser | undefined = this.parsers.get(schema);
+    if (!parser) {
+      parser = this.ajv.compileParser(schema as SchemaObject);
+      this.parsers.set(schema, parser);
+    }
+    return parser;
   }
 
   private serializerFor(schema: object): JtdSerializer {

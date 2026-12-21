@@ -23,4 +23,11 @@ describe('URLEncodedSerializer', () => {
 
     expect(compileSerializer).toHaveBeenCalledTimes(1);
   });
+
+  it('rejects a form body that does not match the deserialize schema', () => {
+    const serializer = new URLEncodedSerializer();
+
+    expect(serializer.request?.('name=widget', jtdSchema)).toEqual({ name: 'widget' });
+    expect(() => serializer.request?.('name=widget&secret=do-not-trust', jtdSchema)).toThrow('Malformed request body.');
+  });
 });
