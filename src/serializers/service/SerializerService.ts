@@ -12,6 +12,18 @@ function toMimeTypes(headerValue: string | undefined): string[] {
     .filter((mimeType: string) => mimeType !== '');
 }
 
+function isTextContentType(contentType: string | undefined): boolean {
+  if (contentType === undefined) return true;
+  const mimeType: string = contentType.split(';')[0].trim().toLowerCase();
+  return mimeType.startsWith('text/')
+    || mimeType === 'application/json'
+    || mimeType.endsWith('+json')
+    || mimeType === 'application/xml'
+    || mimeType.endsWith('+xml')
+    || mimeType === 'application/javascript'
+    || mimeType === 'application/x-www-form-urlencoded';
+}
+
 export class SerializerService {
   private readonly serializers: Map<string, HttpSerializer> = new Map();
 
@@ -62,7 +74,8 @@ export class SerializerService {
     const serializerContentType: string = responseSerializer.contentType() || 'application/json';
     const existingContentType: string | undefined = Headers.find(response.headers, 'content-type');
     const passThrough: boolean = !schema && (typeof body === 'string' || Buffer.isBuffer(body));
-    const binaryPassThrough: boolean = passThrough && Buffer.isBuffer(body);
+    const bufferPassThrough: boolean = passThrough && Buffer.isBuffer(body);
+    const binaryPassThrough: boolean = bufferPassThrough && !isTextContentType(existingContentType);
     const isBase64: boolean = binaryPassThrough || (responseSerializer.isBase64?.() ?? false);
     const acceptSelectsSerializer: boolean = toMimeTypes(Headers.find(request?.headers, 'accept'))
       .includes(serializerContentType.toLowerCase());
@@ -72,12 +85,16 @@ export class SerializerService {
      * or no type was set. Preserve an explicit handler type for raw string/buffer pass-through
      * (e.g. text/csv) when JSON is only the fallback. Always replace case variants of the
      * header name so API Gateway does not see duplicate Content-Type keys.
+     * Buffer pass-through keeps the handler type even when Accept selects JSON.
      */
     if (
-      existingContentType === undefined
-      || existingContentType.toLowerCase() === serializerContentType.toLowerCase()
-      || !passThrough
-      || acceptSelectsSerializer
+      !(bufferPassThrough && existingContentType !== undefined)
+      && (
+        existingContentType === undefined
+        || existingContentType.toLowerCase() === serializerContentType.toLowerCase()
+        || !passThrough
+        || acceptSelectsSerializer
+      )
     ) {
       const headers: Record<string, string> = { ...response.headers };
       for (const key of Object.keys(headers)) {

@@ -57,6 +57,20 @@ function v2Post(body: unknown, headers: Record<string, string> = { 'content-type
   return { ...fixture('v2.post'), headers, body: JSON.stringify(body) };
 }
 
+function registerPngRoute(path: string, png: Buffer): void {
+  class Png {
+    @get(path)
+    public png(): Promise<HttpResponse> {
+      return Promise.resolve({
+        statusCode: 200,
+        headers: { 'Content-Type': 'image/png' },
+        body: png,
+      });
+    }
+  }
+  expect(Png.name).toBe('Png');
+}
+
 describe('Router', () => {
   beforeEach(() => {
     resetAll();
@@ -457,22 +471,79 @@ describe('Router', () => {
 
   it('base64-encodes a binary Buffer when the handler keeps a non-JSON Content-Type', async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0x80]);
-    class Png {
-      @get('/png')
-      public png(): Promise<HttpResponse> {
-        return Promise.resolve({
-          statusCode: 200,
-          headers: { 'Content-Type': 'image/png' },
-          body: png,
-        });
-      }
-    }
-    expect(Png.name).toBe('Png');
+    registerPngRoute('/png', png);
 
     const response = await router().handle({
       ...v1Get(),
       resource: '/png',
       path: '/png',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers?.['Content-Type']).toBe('image/png');
+    expect(response.isBase64Encoded).toBe(true);
+    expect(Buffer.from(response.body as string, 'base64').equals(png)).toBe(true);
+  });
+
+  it('keeps a UTF-8 Buffer body as text instead of base64', async () => {
+    class CsvBuffer {
+      @get('/csv-buffer')
+      public csv(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/csv' },
+          body: Buffer.from('name,qty\nwidget,1', 'utf-8'),
+        });
+      }
+    }
+    expect(CsvBuffer.name).toBe('CsvBuffer');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/csv-buffer',
+      path: '/csv-buffer',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('name,qty\nwidget,1');
+    expect(response.isBase64Encoded).toBe(false);
+    expect(response.headers?.['Content-Type']).toBe('text/csv');
+  });
+
+  it('keeps a JSON Buffer body as UTF-8 text', async () => {
+    class JsonBuffer {
+      @get('/json-buffer')
+      public json(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          headers: { 'Content-Type': 'application/json' },
+          body: Buffer.from('{"name":"widget"}', 'utf-8'),
+        });
+      }
+    }
+    expect(JsonBuffer.name).toBe('JsonBuffer');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/json-buffer',
+      path: '/json-buffer',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('{"name":"widget"}');
+    expect(response.isBase64Encoded).toBe(false);
+    expect(response.headers?.['Content-Type']).toBe('application/json');
+  });
+
+  it('keeps image/png and base64 when Accept prefers JSON', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0x80]);
+    registerPngRoute('/png-accept', png);
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/png-accept',
+      path: '/png-accept',
+      headers: { accept: 'application/json' },
     }, context);
 
     expect(response.statusCode).toBe(200);
