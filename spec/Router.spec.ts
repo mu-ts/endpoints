@@ -172,6 +172,34 @@ describe('Router', () => {
     expect(parseBody(accepted.body)).toEqual({ received: { name: 'widget' } });
   });
 
+  it('deserializes form number and boolean fields that match the JTD schema', async () => {
+    class TypedForm {
+      @post('/form-typed', undefined, {
+        properties: {
+          name: { type: 'string' },
+          qty: { type: 'uint32' },
+          active: { type: 'boolean' },
+        },
+      })
+      public create(request: HttpRequest<unknown>): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 201, body: { received: request.body } });
+      }
+    }
+    expect(TypedForm.name).toBe('TypedForm');
+
+    const response = await router().handle({
+      ...fixture('v2.post'),
+      rawPath: '/form-typed',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'name=widget&qty=2&active=true',
+    }, context);
+
+    expect(response.statusCode).toBe(201);
+    expect(parseBody(response.body)).toEqual({
+      received: { name: 'widget', qty: 2, active: true },
+    });
+  });
+
   it('returns 400 for malformed JSON bodies and 500 for invalid deserialize schemas', async () => {
     class BadSchema {
       @post('/bad-schema', undefined, { type: 'not-a-jtd-schema' })

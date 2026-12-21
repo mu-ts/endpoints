@@ -30,4 +30,22 @@ describe('URLEncodedSerializer', () => {
     expect(serializer.request?.('name=widget', jtdSchema)).toEqual({ name: 'widget' });
     expect(() => serializer.request?.('name=widget&secret=do-not-trust', jtdSchema)).toThrow('Malformed request body.');
   });
+
+  it('coerces form number and boolean fields before JTD deserialize', () => {
+    const serializer = new URLEncodedSerializer();
+    const typedSchema = {
+      properties: {
+        name: { type: 'string' },
+        qty: { type: 'uint32' },
+        active: { type: 'boolean' },
+      },
+    };
+
+    expect(serializer.request?.('name=widget&qty=2&active=true', typedSchema)).toEqual({
+      name: 'widget',
+      qty: 2,
+      active: true,
+    });
+    expect(() => serializer.request?.('name=widget&qty=two&active=true', typedSchema)).toThrow('Malformed request body.');
+  });
 });
