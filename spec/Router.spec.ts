@@ -552,6 +552,60 @@ describe('Router', () => {
     expect(Buffer.from(response.body as string, 'base64').equals(png)).toBe(true);
   });
 
+  it('base64-encodes an unlabeled binary Buffer instead of decoding it as UTF-8', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0x80]);
+    class RawPng {
+      @get('/raw-png')
+      public png(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          body: png,
+        });
+      }
+    }
+    expect(RawPng.name).toBe('RawPng');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/raw-png',
+      path: '/raw-png',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.isBase64Encoded).toBe(true);
+    expect(Buffer.from(response.body as string, 'base64').equals(png)).toBe(true);
+    expect(response.headers?.['Content-Type']).toBe('application/octet-stream');
+  });
+
+  it('canonicalizes lowercase content-type on Buffer pass-through over a default Content-Type', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0x80]);
+    Headers.default({ 'Content-Type': 'application/json' });
+    class LowerPng {
+      @get('/lower-png')
+      public png(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          headers: { 'content-type': 'image/png' },
+          body: png,
+        });
+      }
+    }
+    expect(LowerPng.name).toBe('LowerPng');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/lower-png',
+      path: '/lower-png',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers?.['Content-Type']).toBe('image/png');
+    expect(response.headers?.['content-type']).toBeUndefined();
+    expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['Content-Type']);
+    expect(response.isBase64Encoded).toBe(true);
+    expect(Buffer.from(response.body as string, 'base64').equals(png)).toBe(true);
+  });
+
   it('returns 501 with default headers when no route matches', async () => {
     Headers.default({ 'X-Frame-Options': 'DENY' });
 

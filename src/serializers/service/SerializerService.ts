@@ -13,7 +13,7 @@ function toMimeTypes(headerValue: string | undefined): string[] {
 }
 
 function isTextContentType(contentType: string | undefined): boolean {
-  if (contentType === undefined) return true;
+  if (contentType === undefined) return false;
   const mimeType: string = contentType.split(';')[0].trim().toLowerCase();
   return mimeType.startsWith('text/')
     || mimeType === 'application/json'
@@ -22,6 +22,15 @@ function isTextContentType(contentType: string | undefined): boolean {
     || mimeType.endsWith('+xml')
     || mimeType === 'application/javascript'
     || mimeType === 'application/x-www-form-urlencoded';
+}
+
+function withContentType(headers: Record<string, string> | undefined, contentType: string): Record<string, string> {
+  const next: Record<string, string> = { ...headers };
+  for (const key of Object.keys(next)) {
+    if (key.toLowerCase() === 'content-type') delete next[key];
+  }
+  next['Content-Type'] = contentType;
+  return next;
 }
 
 export class SerializerService {
@@ -86,22 +95,23 @@ export class SerializerService {
      * (e.g. text/csv) when JSON is only the fallback. Always replace case variants of the
      * header name so API Gateway does not see duplicate Content-Type keys.
      * Buffer pass-through keeps the handler type even when Accept selects JSON.
+     * Unlabeled Buffers are binary and default to application/octet-stream.
      */
-    if (
-      !(bufferPassThrough && existingContentType !== undefined)
-      && (
-        existingContentType === undefined
-        || existingContentType.toLowerCase() === serializerContentType.toLowerCase()
-        || !passThrough
-        || acceptSelectsSerializer
-      )
-    ) {
-      const headers: Record<string, string> = { ...response.headers };
-      for (const key of Object.keys(headers)) {
-        if (key.toLowerCase() === 'content-type') delete headers[key];
-      }
-      headers['Content-Type'] = serializerContentType;
-      response.headers = headers;
+    const keepHandlerType: boolean = bufferPassThrough && existingContentType !== undefined;
+    const rewriteSerializerType: boolean = !keepHandlerType && (
+      existingContentType === undefined
+      || existingContentType.toLowerCase() === serializerContentType.toLowerCase()
+      || !passThrough
+      || acceptSelectsSerializer
+    );
+    let contentType: string | undefined = existingContentType;
+    if (binaryPassThrough && existingContentType === undefined) {
+      contentType = 'application/octet-stream';
+    } else if (rewriteSerializerType) {
+      contentType = serializerContentType;
+    }
+    if (contentType !== undefined) {
+      response.headers = withContentType(response.headers, contentType);
     }
 
     response.body = serialized.toString(isBase64 ? 'base64' : 'utf-8');
