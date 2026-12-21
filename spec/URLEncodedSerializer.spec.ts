@@ -48,4 +48,78 @@ describe('URLEncodedSerializer', () => {
     });
     expect(() => serializer.request?.('name=widget&qty=two&active=true', typedSchema)).toThrow('Malformed request body.');
   });
+
+  it('rejects non-decimal numeric form values', () => {
+    const serializer = new URLEncodedSerializer();
+    const schema = { properties: { qty: { type: 'uint32' } } };
+
+    expect(serializer.request?.('qty=16', schema)).toEqual({ qty: 16 });
+    expect(() => serializer.request?.('qty=0x10', schema)).toThrow('Malformed request body.');
+    expect(() => serializer.request?.('qty=0b10', schema)).toThrow('Malformed request body.');
+    expect(() => serializer.request?.('qty=0o10', schema)).toThrow('Malformed request body.');
+  });
+
+  it('accepts null for a nullable ref field', () => {
+    const serializer = new URLEncodedSerializer();
+    const schema = {
+      definitions: { qty: { type: 'uint32' } },
+      properties: { qty: { ref: 'qty', nullable: true } },
+    };
+
+    expect(serializer.request?.('qty=null', schema)).toEqual({ qty: null });
+    expect(serializer.request?.('qty=4', schema)).toEqual({ qty: 4 });
+  });
+
+  it('follows chained JTD refs when coercing form fields', () => {
+    const serializer = new URLEncodedSerializer();
+    const schema = {
+      definitions: {
+        inner: { type: 'uint32' },
+        outer: { ref: 'inner' },
+      },
+      properties: { qty: { ref: 'outer' } },
+    };
+
+    expect(serializer.request?.('qty=2', schema)).toEqual({ qty: 2 });
+  });
+
+  it('keeps the literal form string null on nullable string and enum fields', () => {
+    const serializer = new URLEncodedSerializer();
+
+    expect(serializer.request?.('name=null', {
+      properties: { name: { type: 'string', nullable: true } },
+    })).toEqual({ name: 'null' });
+    expect(serializer.request?.('role=null', {
+      properties: { role: { enum: ['null', 'admin'], nullable: true } },
+    })).toEqual({ role: 'null' });
+    expect(serializer.request?.('qty=null', {
+      properties: { qty: { type: 'uint32', nullable: true } },
+    })).toEqual({ qty: null });
+  });
+
+  it('keeps own __proto__ keys so extra properties still fail closed', () => {
+    const serializer = new URLEncodedSerializer();
+    const extraSchema = {
+      properties: { name: { type: 'string' } },
+      additionalProperties: false,
+    };
+    const nestedSchema = {
+      properties: {
+        payload: {
+          properties: { name: { type: 'string' } },
+          additionalProperties: false,
+        },
+      },
+    };
+
+    expect(() => serializer.request?.('name=widget&__proto__=x', extraSchema)).toThrow('Malformed request body.');
+    expect(() => serializer.request?.(
+      `payload=${encodeURIComponent('{"name":"widget","__proto__":{"x":1}}')}`,
+      nestedSchema,
+    )).toThrow('Malformed request body.');
+    expect(Object.prototype.hasOwnProperty.call(
+      serializer.request?.('name=widget&__proto__=x') ?? {},
+      '__proto__',
+    )).toBe(true);
+  });
 });
