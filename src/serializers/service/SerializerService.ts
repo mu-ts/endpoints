@@ -59,10 +59,11 @@ export class SerializerService {
 
     const body: string | Buffer | object = response.body;
     const serialized: Buffer = responseSerializer.response(body, schema);
-    const isBase64: boolean = responseSerializer.isBase64?.() ?? false;
     const serializerContentType: string = responseSerializer.contentType() || 'application/json';
     const existingContentType: string | undefined = Headers.find(response.headers, 'content-type');
     const passThrough: boolean = !schema && (typeof body === 'string' || Buffer.isBuffer(body));
+    const binaryPassThrough: boolean = passThrough && Buffer.isBuffer(body);
+    const isBase64: boolean = binaryPassThrough || (responseSerializer.isBase64?.() ?? false);
     const acceptSelectsSerializer: boolean = toMimeTypes(Headers.find(request?.headers, 'accept'))
       .includes(serializerContentType.toLowerCase());
 

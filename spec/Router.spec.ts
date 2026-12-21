@@ -108,6 +108,26 @@ describe('Router', () => {
     expect(response.headers?.['Content-Type']).toBe('application/x-www-form-urlencoded');
   });
 
+  it('returns 400 for a malformed form percent escape without logging the body', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const response = await router().handle({
+        ...fixture('v2.post'),
+        rawPath: '/forms',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'name=%',
+      }, context);
+
+      expect(response.statusCode).toBe(400);
+      expect(parseBody(response.body)).toEqual({ message: 'Malformed request body.' });
+      const logged = warn.mock.calls.map((args: unknown[]) => JSON.stringify(args)).join('\n');
+      expect(logged).toContain('malformed-body');
+      expect(logged).not.toContain('name=%');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('returns 400 for malformed JSON bodies and 500 for invalid deserialize schemas', async () => {
     class BadSchema {
       @post('/bad-schema', undefined, { type: 'not-a-jtd-schema' })
@@ -433,6 +453,32 @@ describe('Router', () => {
     expect(response.body).toBe('name,qty\nwidget,1');
     expect(response.headers?.['Content-Type']).toBe('text/csv');
     expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['Content-Type']);
+  });
+
+  it('base64-encodes a binary Buffer when the handler keeps a non-JSON Content-Type', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0x80]);
+    class Png {
+      @get('/png')
+      public png(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          headers: { 'Content-Type': 'image/png' },
+          body: png,
+        });
+      }
+    }
+    expect(Png.name).toBe('Png');
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/png',
+      path: '/png',
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers?.['Content-Type']).toBe('image/png');
+    expect(response.isBase64Encoded).toBe(true);
+    expect(Buffer.from(response.body as string, 'base64').equals(png)).toBe(true);
   });
 
   it('returns 501 with default headers when no route matches', async () => {
