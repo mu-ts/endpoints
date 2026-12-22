@@ -40,4 +40,38 @@ describe('JSONSerializer', () => {
 
     expect(serializer.request?.(JSON.stringify({ name: 'widget' }), jtdSchema)).toEqual({ name: 'widget' });
   });
+
+  it('applies a serialize schema to string and Buffer JSON bodies', () => {
+    const serializer = new JSONSerializer();
+    const payload = { name: 'widget', secret: 'do-not-emit' };
+    const expected = '{"name":"widget"}';
+
+    expect(serializer.response?.(payload, jtdSchema)?.toString()).toBe(expected);
+    expect(serializer.response?.(JSON.stringify(payload), jtdSchema)?.toString()).toBe(expected);
+    expect(serializer.response?.(Buffer.from(JSON.stringify(payload), 'utf-8'), jtdSchema)?.toString()).toBe(expected);
+  });
+
+  it('applies an array serialize schema to a string JSON array', () => {
+    const serializer = new JSONSerializer();
+    const payload = [{ name: 'widget', secret: 'do-not-emit' }];
+    const schema = { elements: { properties: { name: { type: 'string' } } } };
+
+    expect(serializer.response?.(JSON.stringify(payload), schema)?.toString()).toBe('[{"name":"widget"}]');
+  });
+
+  it('passes string bodies through unchanged when no serialize schema is set', () => {
+    const serializer = new JSONSerializer();
+    const payload = JSON.stringify({ name: 'widget', secret: 'keep' });
+
+    expect(serializer.response?.(payload)?.toString()).toBe(payload);
+  });
+
+  it('serializes JSON primitive bodies 0 and false and keeps an empty string', () => {
+    const serializer = new JSONSerializer();
+
+    expect(serializer.response?.(0 as unknown as object)?.toString()).toBe('0');
+    expect(serializer.response?.(false as unknown as object)?.toString()).toBe('false');
+    expect(serializer.response?.('')?.toString()).toBe('');
+    expect(serializer.response?.(undefined)?.toString()).toBe('{}');
+  });
 });

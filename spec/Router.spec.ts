@@ -664,6 +664,188 @@ describe('Router', () => {
     expect(Buffer.from(response.body as string, 'base64').equals(png)).toBe(true);
   });
 
+  it.each([
+    ['object', { name: 'widget', secret: 'do-not-emit' }],
+    ['string', JSON.stringify({ name: 'widget', secret: 'do-not-emit' })],
+    ['buffer', Buffer.from(JSON.stringify({ name: 'widget', secret: 'do-not-emit' }), 'utf-8')],
+  ])('applies the JSON serialize schema to a %s response body', async (label: string, body: string | object | Buffer) => {
+    const path = `/schema-${label}`;
+    class Filtered {
+      public filtered(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          body,
+          headers: Buffer.isBuffer(body) ? { 'Content-Type': 'application/json' } : undefined,
+        });
+      }
+    }
+    get(path, { properties: { name: { type: 'string' } } })(Filtered.prototype, 'filtered', Object.getOwnPropertyDescriptor(Filtered.prototype, 'filtered') as PropertyDescriptor);
+
+    const response = await router().handle({ ...v1Get(), resource: path, path }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('{"name":"widget"}');
+    expect(response.headers?.['Content-Type']).toBe('application/json');
+  });
+
+  it('omits fields outside an array serialize schema when the response body is a JSON string', async () => {
+    class FilteredArray {
+      public filtered(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          body: JSON.stringify([{ name: 'widget', secret: 'do-not-emit' }]),
+        });
+      }
+    }
+    get('/schema-array', { elements: { properties: { name: { type: 'string' } } } })(FilteredArray.prototype, 'filtered', Object.getOwnPropertyDescriptor(FilteredArray.prototype, 'filtered') as PropertyDescriptor);
+
+    const response = await router().handle({ ...v1Get(), resource: '/schema-array', path: '/schema-array' }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('[{"name":"widget"}]');
+  });
+
+  it('lets a response header override a default with different casing', async () => {
+    Headers.default({ 'x-frame-options': 'DENY', 'content-type': 'application/problem+json' });
+    class Override {
+      public handle(): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 200, body: { ok: true }, headers: { 'X-Frame-Options': 'SAMEORIGIN' } });
+      }
+    }
+    get('/case-override')(Override.prototype, 'handle', Object.getOwnPropertyDescriptor(Override.prototype, 'handle') as PropertyDescriptor);
+
+    const response = await router().handle({ ...v1Get(), resource: '/case-override', path: '/case-override' }, context);
+    const names = Object.keys(response.headers ?? {}).map((key: string) => key.toLowerCase());
+
+    expect(response.headers?.['X-Frame-Options']).toBe('SAMEORIGIN');
+    expect(response.headers?.['Content-Type']).toBe('application/json');
+    expect(names.filter((name: string) => name === 'x-frame-options')).toHaveLength(1);
+    expect(names.filter((name: string) => name === 'content-type')).toHaveLength(1);
+  });
+
+  it('returns one Content-Type when an empty response overrides a lowercase default', async () => {
+    Headers.default({ 'content-type': 'application/json' });
+    class Empty {
+      public handle(): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 204, headers: { 'Content-Type': 'text/plain' } });
+      }
+    }
+    get('/empty-case')(Empty.prototype, 'handle', Object.getOwnPropertyDescriptor(Empty.prototype, 'handle') as PropertyDescriptor);
+
+    const response = await router().handle({ ...v1Get(), resource: '/empty-case', path: '/empty-case' }, context);
+
+    expect(response.statusCode).toBe(204);
+    expect(response.body).toBeUndefined();
+    expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['Content-Type']);
+    expect(response.headers?.['Content-Type']).toBe('text/plain');
+  });
+
+  it('returns one Content-Type when an already base64 response overrides a default', async () => {
+    Headers.default({ 'Content-Type': 'application/json' });
+    class Encoded {
+      public handle(): Promise<HttpResponse> {
+        return Promise.resolve({
+          statusCode: 200,
+          isBase64Encoded: true,
+          body: Buffer.from([1, 2, 3]).toString('base64'),
+          headers: { 'content-type': 'image/png' },
+        });
+      }
+    }
+    get('/base64-case')(Encoded.prototype, 'handle', Object.getOwnPropertyDescriptor(Encoded.prototype, 'handle') as PropertyDescriptor);
+
+    const response = await router().handle({ ...v1Get(), resource: '/base64-case', path: '/base64-case' }, context);
+
+    expect(response.isBase64Encoded).toBe(true);
+    expect(response.body).toBe(Buffer.from([1, 2, 3]).toString('base64'));
+    expect(Object.keys(response.headers ?? {}).filter((key: string) => key.toLowerCase() === 'content-type')).toEqual(['content-type']);
+    expect(response.headers?.['content-type']).toBe('image/png');
+  });
+
+  it.each([
+    [0, '0'],
+    [false, 'false'],
+  ])('serializes the JSON primitive response body %s as a string', async (body: number | boolean, expected: string) => {
+    class Primitive {
+      public handle(): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 200, body: body as unknown as HttpResponse['body'] });
+      }
+    }
+    get('/primitive')(Primitive.prototype, 'handle', Object.getOwnPropertyDescriptor(Primitive.prototype, 'handle') as PropertyDescriptor);
+
+    const response = await router().handle({ ...v1Get(), resource: '/primitive', path: '/primitive' }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe(expected);
+    expect(typeof response.body).toBe('string');
+    expect(response.headers?.['Content-Type']).toBe('application/json');
+  });
+
+  it.each([
+    [0, '0'],
+    [false, 'false'],
+    [5, '5'],
+    [true, 'true'],
+  ])('serializes the primitive response body %s as a string when Accept selects form-urlencoded', async (body: number | boolean, expected: string) => {
+    class Primitive {
+      public handle(): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 200, body: body as unknown as HttpResponse['body'] });
+      }
+    }
+    get('/primitive-form')(Primitive.prototype, 'handle', Object.getOwnPropertyDescriptor(Primitive.prototype, 'handle') as PropertyDescriptor);
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/primitive-form',
+      path: '/primitive-form',
+      headers: { accept: 'application/x-www-form-urlencoded' },
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe(expected);
+  });
+
+  it('keeps an empty string response body when a form serialize schema is set', async () => {
+    class EmptyString {
+      public handle(): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 200, body: '' });
+      }
+    }
+    get('/empty-form-schema', { properties: { name: { type: 'string' } } })(EmptyString.prototype, 'handle', Object.getOwnPropertyDescriptor(EmptyString.prototype, 'handle') as PropertyDescriptor);
+
+    const response = await router().handle({
+      ...v1Get(),
+      resource: '/empty-form-schema',
+      path: '/empty-form-schema',
+      headers: { accept: 'application/x-www-form-urlencoded' },
+    }, context);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('');
+  });
+
+  it('keeps an empty string response body and leaves a missing body absent', async () => {
+    class EmptyString {
+      public handle(): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 200, body: '' });
+      }
+    }
+    class Missing {
+      public handle(): Promise<HttpResponse> {
+        return Promise.resolve({ statusCode: 204 });
+      }
+    }
+    get('/empty-string')(EmptyString.prototype, 'handle', Object.getOwnPropertyDescriptor(EmptyString.prototype, 'handle') as PropertyDescriptor);
+    get('/missing-body')(Missing.prototype, 'handle', Object.getOwnPropertyDescriptor(Missing.prototype, 'handle') as PropertyDescriptor);
+
+    const empty = await router().handle({ ...v1Get(), resource: '/empty-string', path: '/empty-string' }, context);
+    const missing = await router().handle({ ...v1Get(), resource: '/missing-body', path: '/missing-body' }, context);
+
+    expect(empty.body).toBe('');
+    expect(missing.statusCode).toBe(204);
+    expect(missing.body).toBeUndefined();
+  });
+
   it('returns 501 with default headers when no route matches', async () => {
     Headers.default({ 'X-Frame-Options': 'DENY' });
 

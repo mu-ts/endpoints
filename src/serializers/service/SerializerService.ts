@@ -73,7 +73,7 @@ export class SerializerService {
       if (Buffer.isBuffer(response.body)) response.body = response.body.toString('base64');
       return;
     }
-    if (!response.body) return;
+    if (response.body === undefined || response.body === null || response.body === '') return;
 
     const responseSerializer: HttpSerializer | undefined = this.forResponse(response, request);
     if (!responseSerializer?.response) return;

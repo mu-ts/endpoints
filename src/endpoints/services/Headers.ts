@@ -25,7 +25,25 @@ export abstract class Headers {
   }
 
   public static get(overrides?: Record<string, string>): Record<string, string> {
-    return { ...this.defaults, ...overrides };
+    const merged: Record<string, string> = {};
+    Headers.assign(merged, this.defaults);
+    if (overrides) Headers.assign(merged, overrides);
+    return merged;
+  }
+
+  private static assign(target: Record<string, string>, source: Record<string, string>): void {
+    for (const [name, value] of Object.entries(source)) {
+      const wanted: string = name.toLowerCase();
+      for (const existing of Object.keys(target)) {
+        if (existing !== name && existing.toLowerCase() === wanted) delete target[existing];
+      }
+      Object.defineProperty(target, name, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
 
   /**

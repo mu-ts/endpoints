@@ -64,4 +64,25 @@ describe('security headers', () => {
     expect(Headers.find({ 'content-type': 'text/plain' }, 'Content-Type')).toBe('text/plain');
     expect(Headers.find(undefined, 'Content-Type')).toBeUndefined();
   });
+
+  it('lets an override replace a default whose name differs only by case', () => {
+    Headers.default({ 'x-frame-options': 'DENY', 'X-Content-Type-Options': 'nosniff' });
+
+    const headers = Headers.get({ 'X-Frame-Options': 'SAMEORIGIN', 'Cache-Control': 'max-age=60' });
+
+    expect(headers).toEqual({
+      'X-Frame-Options': 'SAMEORIGIN',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'max-age=60',
+    });
+  });
+
+  it('keeps one spelling when the same header appears with different casing in one set', () => {
+    Headers.default({ 'content-type': 'application/problem+json', 'Content-Type': 'application/json' });
+
+    expect(Headers.get({ 'x-test': 'first', 'X-Test': 'second' })).toEqual({
+      'Content-Type': 'application/json',
+      'X-Test': 'second',
+    });
+  });
 });

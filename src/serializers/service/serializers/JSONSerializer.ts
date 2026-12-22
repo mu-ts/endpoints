@@ -29,13 +29,17 @@ export class JSONSerializer implements HttpSerializer {
   }
 
   response?(body?: string | Buffer | object, schema?: object): Buffer {
-    if (!body) return Buffer.from('{}');
+    if (body === undefined || body === null) return Buffer.from('{}');
     if (!schema) {
       if (typeof body === 'string') return Buffer.from(body, 'utf-8');
       if (Buffer.isBuffer(body)) return body;
       return Buffer.from(JSON.stringify(body), 'utf-8');
     }
-    return Buffer.from(this.serializerFor(schema)(body), 'utf-8');
+    if (body === '') return Buffer.from('');
+
+    let value: unknown = Buffer.isBuffer(body) ? body.toString('utf-8') : body;
+    if (typeof value === 'string') value = JSON.parse(value) as unknown;
+    return Buffer.from(this.serializerFor(schema)(value), 'utf-8');
   }
 
   private parserFor(schema: object): JTDParser {
