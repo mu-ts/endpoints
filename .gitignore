@@ -19,6 +19,9 @@ lib-cov
 # Coverage directory used by tools like istanbul
 coverage
 
+# Vitest artifact root (attachments, blob reports, default reporter output)
+.vitest/
+
 # nyc test coverage
 .nyc_output
 

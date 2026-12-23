@@ -23,6 +23,13 @@ export default defineConfig({
       reportsDirectory: './coverage',
       include: ['src/**/*.ts'],
       exclude: ['spec/**', 'src/**/*.d.ts', 'src/index.ts'],
+      thresholds: {
+        statements: 80,
+        branches: 76,
+        functions: 82,
+        lines: 85,
+      },
     },
+    reporters: ['default', ['junit', { outputFile: './coverage/junit.xml' }]],
   },
 });
